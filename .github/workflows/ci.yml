@@ -80,11 +80,8 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           Copy-Item "dist\Vela-Player-win64\*" "target\release\" -Recurse -Force
-          # Captured on purpose: proves the console text still reaches a redirected pipe.
-          $out = & "target\release\vela-player.exe" --selftest
-          $out | ForEach-Object { Write-Output $_ }
-          if ($LASTEXITCODE -ne 0) { throw "selftest failed: $LASTEXITCODE" }
-          if (-not (($out | Out-String) -match "libVLC")) { throw "selftest printed no output; the console attach did not work" }
+          # The exe is a GUI program, so its text is checked through redirected files.
+          & tools\run_gui_exe.ps1 -Exe "target\release\vela-player.exe" -Arguments @("--selftest") -Expect "libVLC"
 
       - name: Make test clip with ffmpeg
         shell: pwsh
@@ -99,10 +96,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $out = & "target\release\vela-player.exe" --selftest "dist\clip.mp4"
-          $out | ForEach-Object { Write-Output $_ }
-          if ($LASTEXITCODE -ne 0) { throw "play selftest failed: $LASTEXITCODE" }
-          if (-not (($out | Out-String) -match "played about")) { throw "play selftest printed no output" }
+          & tools\run_gui_exe.ps1 -Exe "target\release\vela-player.exe" -Arguments @("--selftest", "dist\clip.mp4") -Expect "played about"
 
       - name: Clean run from the zip (only Windows folders on PATH)
         shell: pwsh
@@ -117,14 +111,8 @@ jobs:
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           try {
             Push-Location $env:RUNNER_TEMP
-            $out = & $exe --selftest
-            $out | ForEach-Object { Write-Output $_ }
-            if ($LASTEXITCODE -ne 0) { throw "clean selftest failed: $LASTEXITCODE" }
-            if (-not (($out | Out-String) -match "libVLC")) { throw "clean selftest printed no output" }
-            $out = & $exe --selftest $clip
-            $out | ForEach-Object { Write-Output $_ }
-            if ($LASTEXITCODE -ne 0) { throw "clean play selftest failed: $LASTEXITCODE" }
-            if (-not (($out | Out-String) -match "played about")) { throw "clean play selftest printed no output" }
+            & "$env:GITHUB_WORKSPACE\tools\run_gui_exe.ps1" -Exe $exe -Arguments @("--selftest") -Expect "libVLC"
+            & "$env:GITHUB_WORKSPACE\tools\run_gui_exe.ps1" -Exe $exe -Arguments @("--selftest", $clip) -Expect "played about"
           } finally {
             Pop-Location
             $env:PATH = $savedPath

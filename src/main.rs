@@ -30,7 +30,7 @@ fn selftest(file: Option<&str>) -> i32 {
             return 2;
         }
     };
-    println!("libVLC {}", vlc::Instance::version());
+    say(format_args!("libVLC {}", vlc::Instance::version()));
     let Some(file) = file else {
         return 0;
     };
@@ -53,8 +53,15 @@ fn selftest(file: Option<&str>) -> i32 {
             return 5;
         }
     }
-    println!("played about {} ms, state {}", player.time_ms(), player.state());
+    say(format_args!("played about {} ms, state {}", player.time_ms(), player.state()));
     0
+}
+
+/// Prints one line for the self-test. A closed or missing pipe must not panic the
+/// program (a GUI-subsystem exe can lose its pipe early), so write errors are ignored.
+fn say(text: std::fmt::Arguments) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "{text}");
 }
 
 /// Mutable app state. Everything runs on the UI thread.
