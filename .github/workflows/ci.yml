@@ -137,7 +137,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path "dist\orig" | Out-Null
           foreach ($f in @("library", "player", "onboarding", "settings", "light")) {
-            & curl.exe -L --fail --silent --show-error -o "dist\orig\$f.png" "https://github.com/stanotermans/vlcmediaplayerv2/raw/1a974f09cb4341dbaa50259f7c3bf467b4a19c0a/docs/screenshots/$f.png"
+            & curl.exe -L --fail --silent --show-error --retry 5 --retry-delay 5 --connect-timeout 30 --max-time 120 -o "dist\orig\$f.png" "https://github.com/stanotermans/vlcmediaplayerv2/raw/1a974f09cb4341dbaa50259f7c3bf467b4a19c0a/docs/screenshots/$f.png"
             if ($LASTEXITCODE -ne 0) { throw "could not fetch original $f" }
           }
           python -m pip install --quiet pillow numpy
