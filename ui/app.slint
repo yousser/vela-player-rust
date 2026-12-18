@@ -262,6 +262,27 @@ component CropField inherits Rectangle {
     }
 }
 
+// Settings navigation row (36px high, centred on cy)
+component NavRow inherits Rectangle {
+    in property <string> label;
+    in property <int> page: -1;
+    in property <int> current: -1;
+    in property <length> cy: 0px;
+    callback picked();
+    x: 0px;
+    y: root.cy - 18px;
+    width: parent.width;
+    height: 36px;
+    background: root.page >= 0 && root.page == root.current ? Pal.panel2 : transparent;
+    Text {
+        x: 22px; width: parent.width - 30px; height: parent.height;
+        text: root.label;
+        color: root.page >= 0 && root.page == root.current ? Pal.text : Pal.text2;
+        font-size: 13px; vertical-alignment: center;
+    }
+    TouchArea { clicked => { if (root.page >= 0) { root.picked(); } } }
+}
+
 export component MainWindow inherits Window {
     title: "Vela Player";
     width: 1440px;
@@ -314,6 +335,8 @@ export component MainWindow inherits Window {
     property <length> side-w: 250px;
     property <length> bar-h: 52px;
     property <length> top-h: 36px;
+    property <int> nav-page: root.settings-page == 4 ? 2 : root.settings-page;
+    property <[string]> eq-labels: ["5.0 dB", "8.0 dB", "4.8 dB", "-5.6 dB", "-8.0 dB", "-3.2 dB", "4.0 dB", "8.8 dB", "11.2 dB", "11.2 dB", "11.2 dB"];
 
     // Title bar (36px): cone, menu dots, sidebar and folder icons, centred title, window buttons
     Rectangle {
@@ -638,43 +661,99 @@ export component MainWindow inherits Window {
         IconBtn { x: parent.width - 41px; y: 10px; cmd: "M4 7 L20 7 M4 12 L20 12 M4 17 L20 17"; clicked => { root.open-files(); } }
     }
 
-    // Settings overlay
+    // Settings overlay. Geometry measured from the original settings screen:
+    // modal 976x760 at (232, 70); nav column 231px wide; content starts at x 252 inside the modal.
     if root.overlay == 2: Rectangle {
         x: 0; y: 0; width: root.width; height: root.height;
         background: #99000000;
         TouchArea { }
         Rectangle {
-            x: 230px; y: 70px; width: 980px; height: 760px; border-radius: 6px; background: Pal.panel; clip: true;
+            x: 232px; y: 70px; width: 976px; height: 760px; border-radius: 6px; background: Pal.panel; clip: true;
             Rectangle {
                 x: 0; y: 0; width: 231px; height: parent.height; background: Pal.bg2;
-                for name[i] in ["General", "Video", "Audio", "Subtitles", "Equalizer", "About"]: Rectangle {
-                    x: 0; y: 20px + i * 40px; width: parent.width; height: 40px;
-                    background: root.settings-page == i ? Pal.panel2 : transparent;
-                    Text { x: 22px; text: name; color: root.settings-page == i ? Pal.accent : Pal.text2; font-size: 13px; vertical-alignment: center; }
-                    TouchArea { clicked => { root.settings-page = i; } }
+                Rectangle {
+                    x: 8px; y: 15px; width: 210px; height: 26px; border-radius: 4px; background: Pal.panel2;
+                    Icon { x: 6px; y: 1px; commands: "M5 5 L11 5 L11 11 L5 11 Z M10 10 L14 14"; stroke: Pal.muted; }
+                    Text { x: 28px; width: 170px; height: parent.height; text: "Search"; color: Pal.muted; font-size: 12px; vertical-alignment: center; }
                 }
+                Text { x: 22px; y: 65px; width: 150px; height: 18px; text: "App"; color: Pal.muted; font-size: 12px; vertical-alignment: center; }
+                NavRow { label: "General"; page: 0; current: root.nav-page; cy: 108px; picked => { root.settings-page = 0; } }
+                NavRow { label: "Interface"; cy: 144px; current: root.nav-page; }
+                NavRow { label: "Privacy"; cy: 180px; current: root.nav-page; }
+                NavRow { label: "Behaviour"; cy: 216px; current: root.nav-page; }
+                Text { x: 22px; y: 245px; width: 150px; height: 18px; text: "Media"; color: Pal.muted; font-size: 12px; vertical-alignment: center; }
+                NavRow { label: "Playback"; cy: 286px; current: root.nav-page; }
+                NavRow { label: "Video"; page: 1; current: root.nav-page; cy: 322px; picked => { root.settings-page = 1; } }
+                NavRow { label: "Audio"; page: 2; current: root.nav-page; cy: 358px; picked => { root.settings-page = 2; } }
+                NavRow { label: "Subtitles"; page: 3; current: root.nav-page; cy: 394px; picked => { root.settings-page = 3; } }
+                NavRow { label: "Library"; cy: 430px; current: root.nav-page; }
+                Text { x: 22px; y: 461px; width: 150px; height: 18px; text: "System"; color: Pal.muted; font-size: 12px; vertical-alignment: center; }
+                NavRow { label: "Network"; cy: 502px; current: root.nav-page; }
+                NavRow { label: "Performance"; cy: 538px; current: root.nav-page; }
+                NavRow { label: "Recording"; cy: 574px; current: root.nav-page; }
+                NavRow { label: "Extensions"; cy: 610px; current: root.nav-page; }
+                NavRow { label: "About"; page: 5; current: root.nav-page; cy: 646px; picked => { root.settings-page = 5; } }
             }
-            Text { x: 260px; y: 24px; text: root.settings-page == 0 ? "General" : root.settings-page == 4 ? "Equalizer" : root.settings-page == 5 ? "About" : "Not built yet"; color: Pal.text; font-size: 18px; }
+            // Page title
+            Text { x: 252px; y: 13px; width: 400px; height: 26px; text: root.settings-page == 0 ? "General" : root.settings-page == 5 ? "About" : root.nav-page == 2 ? "Audio standards" : "Not built yet"; color: Pal.text; font-size: 18px; vertical-alignment: center; }
             if root.settings-page == 0: Rectangle {
-                x: 260px; y: 80px; width: 680px; height: 300px;
+                x: 252px; y: 80px; width: 680px; height: 300px;
                 Text { x: 0; y: 0; text: "Theme"; color: Pal.text2; font-size: 13px; }
                 Btn { x: 0; y: 30px; width: 100px; label: "Dark"; primary: !Pal.light; clicked => { Pal.light = false; } }
                 Btn { x: 110px; y: 30px; width: 100px; label: "Light"; primary: Pal.light; clicked => { Pal.light = true; } }
             }
-            if root.settings-page == 4: Rectangle {
-                x: 260px; y: 80px; width: 680px; height: 420px;
-                for v[i] in root.eq: Rectangle {
-                    x: i * 62px; y: 0; width: 50px; height: 400px;
-                    Rectangle { x: 22px; y: 0; width: 6px; height: parent.height; background: Pal.track; border-radius: 3px; }
-                    Rectangle {
-                        x: 22px; y: parent.height / 2 - (v > 0 ? v : 0) * 12px; width: 6px; height: (v > 0 ? v : -v) * 12px + 2px;
-                        background: Pal.accent; border-radius: 3px;
-                    }
-                    Text { x: 0; y: 410px; width: 50px; text: i == 0 ? "Pre" : i == 1 ? "60" : i == 2 ? "170" : i == 3 ? "310" : i == 4 ? "600" : i == 5 ? "1K" : i == 6 ? "3K" : i == 7 ? "6K" : i == 8 ? "12K" : "16K"; color: Pal.muted; font-size: 11px; horizontal-alignment: center; }
+            if root.nav-page == 2: Rectangle {
+                x: 252px; y: 0px; width: 690px; height: 760px;
+                // Effects section
+                Text { x: 0px; y: 73px; width: 300px; height: 24px; text: "Effects"; color: Pal.text; font-size: 15px; font-weight: 600; vertical-alignment: center; }
+                Text { x: 0px; y: 110px; width: 200px; height: 24px; text: "Equalizer"; color: Pal.text2; font-size: 13px; vertical-alignment: center; }
+                QToggle { x: 626px; y: 110px; on: true; }
+                Text { x: 0px; y: 150px; width: 200px; height: 28px; text: "Equalizer preset"; color: Pal.text2; font-size: 13px; vertical-alignment: center; }
+                QSelect { x: 473px; y: 150px; width: 217px; height: 28px; value: "Rock"; }
+                // Equalizer box (sliders and dB values)
+                Rectangle {
+                    x: 0px; y: 200px; width: 690px; height: 337px; border-radius: 4px; background: #222222;
+                    Text { x: 20px; y: 10px; width: 300px; height: 20px; text: "Equalizer settings"; color: Pal.muted; font-size: 12px; vertical-alignment: center; }
+                    Icon { x: 650px; y: 6px; commands: "M6 9 L12 15 L18 9"; stroke: Pal.muted; }
                 }
+                for v[i] in root.eq: Rectangle {
+                    x: 0px; y: 0px; width: 690px; height: 760px;
+                    Rectangle { x: 37.5px + i * 61px; y: 240px; width: 6px; height: 217px; border-radius: 3px; background: Pal.track; }
+                    Rectangle {
+                        x: 30.5px + i * 61px; y: 348px - (v * 5.07px) - 4.5px; width: 20px; height: 9px; border-radius: 2px; background: Pal.accent;
+                    }
+                    Text {
+                        x: 12.5px + i * 61px; y: 466px; width: 56px; height: 16px;
+                        text: i == 0 ? "Preamp" : i == 1 ? "60 Hz" : i == 2 ? "170 Hz" : i == 3 ? "310 Hz" : i == 4 ? "600 Hz" : i == 5 ? "1 KHz" : i == 6 ? "3 KHz" : i == 7 ? "6 KHz" : i == 8 ? "12 KHz" : i == 9 ? "14 KHz" : "16 KHz";
+                        color: Pal.muted; font-size: 11px; horizontal-alignment: center; vertical-alignment: center;
+                    }
+                    Rectangle {
+                        x: 22.5px + i * 61px; y: 492px; width: 36px; height: 22px; border-radius: 3px; background: Pal.track;
+                        Text { width: parent.width; height: parent.height; text: root.eq-labels[i]; color: Pal.text; font-size: 10px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+                // Compressor, spatial sound, stereo widening
+                Text { x: 0px; y: 545px; width: 300px; height: 24px; text: "Compressor"; color: Pal.text2; font-size: 13px; vertical-alignment: center; }
+                QToggle { x: 626px; y: 545px; on: false; }
+                Rectangle { x: 0px; y: 586px; width: 690px; height: 32px; border-radius: 3px; background: Pal.panel2;
+                    Text { x: 14px; width: 400px; height: parent.height; text: "Advanced settings"; color: Pal.muted; font-size: 13px; vertical-alignment: center; }
+                    Icon { x: 650px; y: 4px; commands: "M9 6 L15 12 L9 18"; stroke: Pal.muted; }
+                }
+                Text { x: 0px; y: 638px; width: 300px; height: 24px; text: "Spatial sound"; color: Pal.text2; font-size: 13px; vertical-alignment: center; }
+                QToggle { x: 626px; y: 638px; on: false; }
+                Rectangle { x: 0px; y: 680px; width: 690px; height: 32px; border-radius: 3px; background: Pal.panel2;
+                    Text { x: 14px; width: 400px; height: parent.height; text: "Advanced settings"; color: Pal.muted; font-size: 13px; vertical-alignment: center; }
+                    Icon { x: 650px; y: 4px; commands: "M9 6 L15 12 L9 18"; stroke: Pal.muted; }
+                }
+                Text { x: 0px; y: 729px; width: 300px; height: 24px; text: "Stereo widening"; color: Pal.text2; font-size: 13px; vertical-alignment: center; }
+                QToggle { x: 626px; y: 729px; on: false; }
+            }
+            if root.settings-page == 1 || root.settings-page == 3: Rectangle {
+                x: 252px; y: 80px; width: 680px; height: 300px;
+                Text { x: 0; y: 0; text: "This section is not built yet."; color: Pal.muted; font-size: 13px; }
             }
             if root.settings-page == 5: Rectangle {
-                x: 260px; y: 80px; width: 680px; height: 600px;
+                x: 252px; y: 80px; width: 680px; height: 600px;
                 Text {
                     x: 0; y: 0; width: 680px;
                     text: "Vela Player (Rust) is a fan implementation. The design is by Juxtopposed (Figma community file VLC Redesign). It is not affiliated with VideoLAN, the original Vela Player author or Juxtopposed. Code is MIT licensed. Playback uses libVLC (LGPL 2.1 or later).";

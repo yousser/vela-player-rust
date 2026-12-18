@@ -22,8 +22,16 @@ PAIRS = {
 }
 
 
-def ssim(a, b):
-    """Mean SSIM over 8x8 windows on grey values (0..1 scale)."""
+# Video stage in the original player screenshot (x 302..1026, y 122..761).
+# Only the player comparison reports a number without it, next to the full-image number.
+STAGE_BOX = (302, 122, 1027, 762)
+
+
+def ssim(a, b, exclude=None):
+    """Mean SSIM over 8x8 windows on grey values (0..1 scale).
+
+    exclude: optional boolean mask (same shape); windows touching it are left out.
+    """
     c1, c2 = (0.01 * 255) ** 2, (0.03 * 255) ** 2
     h, w = a.shape
     h8, w8 = h - h % 8, w - w % 8
@@ -33,6 +41,10 @@ def ssim(a, b):
     va, vb = a.var(1), b.var(1)
     cov = ((a - ma[:, None]) * (b - mb[:, None])).mean(1)
     s = ((2 * ma * mb + c1) * (2 * cov + c2)) / ((ma ** 2 + mb ** 2 + c1) * (va + vb + c2))
+    if exclude is not None:
+        m = exclude[:h8, :w8].reshape(h8 // 8, 8, w8 // 8, 8).transpose(0, 2, 1, 3).reshape(-1, 64)
+        keep = ~m.any(1)
+        return float(s[keep].mean()) if keep.any() else float("nan")
     return float(s.mean())
 
 
@@ -59,7 +71,13 @@ def measure(orig_path, ours_path, out_path, name):
     d.text((w + 30, 8), f"Rust replica ({size_note})", fill=(255, 255, 255))
     d.text((10, 30), f"mean abs diff {mad:.2f}  |  pixels differing {pct:.1f}%  |  SSIM {s:.3f}", fill=(255, 200, 120))
     canvas.save(out_path)
-    return {"screen": name, "mean_abs_diff": round(mad, 2), "pixels_differing_pct": round(pct, 2), "ssim": round(s, 4), "size": size_note}
+    result = {"screen": name, "mean_abs_diff": round(mad, 2), "pixels_differing_pct": round(pct, 2), "ssim": round(s, 4), "size": size_note}
+    if name == "player":
+        x0, y0, x1, y1 = STAGE_BOX
+        mask = np.zeros(grey_a.shape, dtype=bool)
+        mask[y0:y1, x0:x1] = True
+        result["ssim_outside_video_stage"] = round(ssim(grey_a, grey_b, exclude=mask), 4)
+    return result
 
 
 def main():

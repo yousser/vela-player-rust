@@ -154,6 +154,13 @@ jobs:
             dist/compare/
           if-no-files-found: error
 
+      - name: Upload comparison images (library, player, settings, equalizer, light)
+        uses: actions/upload-artifact@v4
+        with:
+          name: comparison-images
+          path: dist/compare/compare-*.png
+          if-no-files-found: error
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -165,7 +172,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/Vela-Player-win64.zip
+          files: |
+            dist/Vela-Player-win64.zip
+            dist/compare/compare-library.png
+            dist/compare/compare-player.png
+            dist/compare/compare-settings.png
           body: |
             Fan rewrite of Vela Player in Rust (Slint UI, libVLC engine). Built on GitHub Actions only, tested on the CI machine, not on a real Windows PC yet.
             Design by Juxtopposed. Not affiliated with VideoLAN, the original author or Juxtopposed.

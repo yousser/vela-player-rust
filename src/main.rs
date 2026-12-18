@@ -384,13 +384,15 @@ fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
 /// Renders one screen to a PNG for the fidelity comparison.
 fn screenshot(out: &str, screen: &str) -> Result<(), Box<dyn std::error::Error>> {
     let ui = MainWindow::new()?;
-    if screen == "player" {
+    // The settings screens sit over the player, as in the original screenshots.
+    let over_player = matches!(screen, "player" | "settings" | "equalizer");
+    if over_player {
         set_items(&ui, &player_rows());
         set_library_meta(&ui, &["Series"], 3);
         ui.set_view(1);
         ui.set_now_title(SharedString::from("Aurora.mp4"));
         ui.set_current(0);
-        ui.set_quick_open(true);
+        ui.set_quick_open(screen == "player");
         ui.set_qtab(1);
         ui.set_progress(0.284);
         ui.set_volume(80.0);
@@ -411,6 +413,7 @@ fn screenshot(out: &str, screen: &str) -> Result<(), Box<dyn std::error::Error>>
         }
         "settings" => {
             ui.set_overlay(2);
+            ui.set_settings_page(2);
         }
         "equalizer" => {
             ui.set_overlay(2);
