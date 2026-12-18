@@ -9,10 +9,21 @@ Figma community file "VLC Redesign". The goal here is a close replica of that de
 This is a **fan implementation**. It is not affiliated with VideoLAN, the original
 Vela Player author (Stan Otermans) or Juxtopposed. "VLC" is a trademark of VideoLAN.
 
-## Status (v0.1.0, early)
+## Run it (Windows)
+
+- Needs a 64-bit Windows 10 or 11 PC.
+- No installation is needed: download `Vela-Player-win64.zip` from the Releases page,
+  extract it to a folder, and run `vela-player.exe`. The Visual C++ runtime is built in,
+  and the libVLC files are in the same folder.
+
+## Status (v0.1.1, early)
 
 First playable build. Built and self-tested only on a GitHub Actions Windows runner,
 not on a real Windows PC.
+
+v0.1.1 fixes the start-up error "VCRUNTIME140.dll was not found" on clean PCs: the exe
+now links the C runtime statically, and CI checks that the package imports only Windows
+system DLLs and files that are inside the zip.
 
 Working on the CI runner:
 

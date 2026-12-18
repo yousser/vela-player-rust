@@ -68,6 +68,13 @@ jobs:
           $mb = [math]::Round((Get-Item "dist\Vela-Player-win64.zip").Length / 1MB, 1)
           Write-Output "Package size: $mb MB"
 
+      - name: Check the package imports only Windows system DLLs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -I tools\pe_check.py dist\Vela-Player-win64
+          if ($LASTEXITCODE -ne 0) { throw "import check failed: $LASTEXITCODE" }
+
       - name: Self-test (libVLC init)
         shell: pwsh
         run: |
@@ -91,6 +98,28 @@ jobs:
           $ErrorActionPreference = "Stop"
           & "target\release\vela-player.exe" --selftest "dist\clip.mp4"
           if ($LASTEXITCODE -ne 0) { throw "play selftest failed: $LASTEXITCODE" }
+
+      - name: Clean run from the zip (only Windows folders on PATH)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $clean = "$env:RUNNER_TEMP\clean-run"
+          Remove-Item -Recurse -Force $clean -ErrorAction SilentlyContinue
+          Expand-Archive -Path "dist\Vela-Player-win64.zip" -DestinationPath $clean -Force
+          $exe = Join-Path $clean "Vela-Player-win64\vela-player.exe"
+          $clip = (Resolve-Path "dist\clip.mp4").Path
+          $savedPath = $env:PATH
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          try {
+            Push-Location $env:RUNNER_TEMP
+            & $exe --selftest
+            if ($LASTEXITCODE -ne 0) { throw "clean selftest failed: $LASTEXITCODE" }
+            & $exe --selftest $clip
+            if ($LASTEXITCODE -ne 0) { throw "clean play selftest failed: $LASTEXITCODE" }
+          } finally {
+            Pop-Location
+            $env:PATH = $savedPath
+          }
 
       - name: Render replica screens (1440x900)
         shell: pwsh
