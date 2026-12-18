@@ -2,3 +2,4 @@ target/
 dist/
 *.zip
 *.png.tmp
+__pycache__/

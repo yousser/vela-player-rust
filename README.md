@@ -15,37 +15,42 @@ Vela Player author (Stan Otermans) or Juxtopposed. "VLC" is a trademark of Video
 - No installation is needed: download `Vela-Player-win64.zip` from the Releases page,
   extract it to a folder, and run `vela-player.exe`. The Visual C++ runtime is built in,
   and the libVLC files are in the same folder.
+- Open a video or audio file by dragging it onto the window, with the Open button,
+  by clicking a file in the library, or with "Open with" / a command line argument.
+- If something goes wrong, the program writes `vela-player.log` next to `vela-player.exe`
+  (or in `%LOCALAPPDATA%\VelaPlayer` when that folder is read-only) and shows a message box.
 
-## Status (v0.2.1, early)
+## Status (v0.3.0, early)
 
-First playable build. Built and self-tested only on a GitHub Actions Windows runner,
-not on a real Windows PC.
+Built and self-tested only on a GitHub Actions Windows runner, not on a real Windows PC.
+v0.2.0 and v0.2.1 are superseded by v0.3.0.
 
-v0.1.1 fixes the start-up error "VCRUNTIME140.dll was not found" on clean PCs: the exe
-now links the C runtime statically, and CI checks that the package imports only Windows
-system DLLs and files that are inside the zip.
-
-Working on the CI runner:
+What works on the CI runner:
 
 - The app builds, packages with libVLC, and starts libVLC.
-- A self-test plays a generated clip through libVLC into the video frame.
+- The exe is a Windows GUI program (no console window), and it imports only Windows
+  system DLLs and files that are inside the zip (checked in CI).
+- The real window opens a test clip through the same path as the Open button and
+  double-click, and video frames reach the window (CI runs this for about two seconds,
+  both from the build folder and from the unpacked zip).
+- The self-test plays a generated clip through libVLC into a video frame.
 - The replica screens render at 1440x900 and are compared with the original screenshots
-  (see the comparison images in the CI artifacts).
+  (comparison images are attached to the Release).
+- Icons are drawn from the original app's icon set (generated from its `Icons.js`),
+  and the program icon is embedded in the exe.
 - Basic layout: title bar, icon rail, side panel, library grid, player stage,
   bottom controls, settings, onboarding, equalizer and about screens.
 
-Measured against the original screenshots (lower difference is better, higher SSIM is better).
-v0.2.1 numbers from the CI run: library SSIM 0.897, player 0.544 (0.864 outside the video area),
-settings 0.690 (mean difference 12.0 to 8.1), light theme 0.773. v0.2.0 is superseded by v0.2.1.
-Previous text:
-library, player, onboarding, settings, equalizer and light theme are all rendered at the same
-size; the player and light theme differ most. Full numbers are in the CI artifact `fidelity.json`.
+Not verified:
+
+- Drag and drop onto the window, and "Open with", are coded but CI cannot drop a file
+  on the window, so they are untested on a real PC.
+- Pixel fidelity: text, spacing and some panels still differ from the original.
+  The numbers from the CI run are in the artifact `fidelity.json`.
 
 Not done yet or partial:
 
-- Pixel-faithful match: text, spacing and some panels still differ from the original.
-- Library folder scanning is partial (demo items are shown; real folder scanning is not finished).
-- Opening files by drag and drop is not finished.
+- Library folder scanning is partial (demo items are shown when no folder is set).
 - Player quick settings panel (video, audio, subtitles) is not built.
 - Settings persistence is partial.
 - Fullscreen behaviour and the custom title-bar drag are not verified.
@@ -63,7 +68,11 @@ exact steps and packages `Vela-Player-win64.zip`.
 cargo build --release
 target\release\vela-player.exe --selftest
 target\release\vela-player.exe --selftest clip.mp4
+target\release\vela-player.exe --selftest-window clip.mp4
 ```
+
+The icon set is generated from the original app's `qt/qml/Icons.js` by
+`tools/gen_icons.py` into `ui/icons.slint`.
 
 ## Licence
 

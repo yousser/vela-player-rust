@@ -1,3 +1,4 @@
+import { Ico } from "icons.slint";
 // Vela Player replica UI. Coordinates follow the 1440x900 original screenshots.
 // Design by Juxtopposed (Figma "VLC Redesign"). Fan implementation, not affiliated.
 export struct LibItem {
@@ -36,11 +37,14 @@ component Icon inherits Path {
     height: 24px;
     fill: transparent;
     stroke: Pal.text2;
-    stroke-width: 2px;
+    stroke-width: 1.6px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
 }
 
 component IconBtn inherits Rectangle {
     in property <string> cmd;
+    in property <string> fill-cmd: "";
     in property <bool> on: false;
     in property <bool> filled: false;
     callback clicked();
@@ -54,6 +58,13 @@ component IconBtn inherits Rectangle {
         commands: root.cmd;
         stroke: root.on ? Pal.accent : Pal.text2;
         fill: root.filled ? (root.on ? Pal.accent : Pal.text2) : transparent;
+    }
+    Icon {
+        x: 4px;
+        y: 4px;
+        commands: root.fill-cmd;
+        stroke: transparent;
+        fill: root.on ? Pal.accent : Pal.text2;
     }
     ta := TouchArea {
         clicked => { root.clicked(); }
@@ -187,7 +198,7 @@ component QSelect inherits Rectangle {
     Icon {
         x: parent.width - 30px;
         y: 5px;
-        commands: "M7 10 L12 15 L17 10";
+        commands: "M6 9 L12 15 L18 9";
         stroke: Pal.text2;
     }
     TouchArea {
@@ -342,10 +353,11 @@ export component MainWindow inherits Window {
     Rectangle {
         x: 0; y: 0; width: root.width; height: root.top-h;
         background: Pal.bg;
-        Icon { x: 6px; y: 6px; commands: "M12 3 L21 19 L3 19 Z"; fill: Pal.accent; stroke: transparent; }
-        Text { x: 36px; y: 0px; width: 24px; height: root.top-h; text: "..."; color: Pal.muted; font-size: 13px; vertical-alignment: center; }
-        Icon { x: 64px; y: 6px; commands: "M4 4 L20 4 L20 20 L4 20 Z M9 4 L9 20"; stroke: Pal.muted; }
-        Icon { x: 106px; y: 6px; commands: "M3 7 L9 7 L11 9 L21 9 L21 19 L3 19 Z"; stroke: Pal.muted; }
+        Path { x: 6px; y: 6px; width: 22px; height: 22px; viewbox-x: 20; viewbox-y: 20; viewbox-width: 80; viewbox-height: 80; commands: "M22 60 A38 38 0 1 0 98 60 A38 38 0 1 0 22 60 Z"; fill: Pal.accent; stroke: transparent; }
+        Path { x: 6px; y: 6px; width: 22px; height: 22px; viewbox-x: 20; viewbox-y: 20; viewbox-width: 80; viewbox-height: 80; commands: "M50 38 C 62 50, 64 70, 50 82 L 82 60 Z"; fill: #141414; stroke: transparent; }
+        Icon { x: 36px; y: 6px; commands: Ico.menuBtn; stroke: Pal.muted; }
+        Icon { x: 64px; y: 6px; commands: Ico.sideToggle; stroke: Pal.muted; }
+        Icon { x: 106px; y: 6px; commands: Ico.crumbs; stroke: Pal.muted; }
         Text { x: 134px; y: 0px; width: 240px; height: root.top-h; text: root.crumb; color: Pal.muted; font-size: 13px; vertical-alignment: center; overflow: elide; }
         Text {
             x: 0px; y: 0px; width: root.width; height: root.top-h;
@@ -356,25 +368,25 @@ export component MainWindow inherits Window {
         Rectangle {
             x: root.width - 176px; y: 0px; width: 44px; height: root.top-h;
             background: min-ta.has-hover ? Pal.panel2 : transparent;
-            Icon { x: 10px; y: 6px; commands: "M5 12 L19 12"; stroke: Pal.text2; }
+            Icon { x: 10px; y: 6px; commands: Ico.minBtn; stroke: Pal.text2; }
             min-ta := TouchArea { }
         }
         Rectangle {
             x: root.width - 132px; y: 0px; width: 44px; height: root.top-h;
             background: max-ta.has-hover ? Pal.panel2 : transparent;
-            Icon { x: 10px; y: 6px; commands: "M6 6 L18 6 L18 18 L6 18 Z"; stroke: Pal.text2; }
+            Icon { x: 10px; y: 6px; commands: Ico.maxBtn; stroke: Pal.text2; }
             max-ta := TouchArea { }
         }
         Rectangle {
             x: root.width - 88px; y: 0px; width: 44px; height: root.top-h;
             background: full-ta.has-hover ? Pal.panel2 : transparent;
-            Icon { x: 10px; y: 6px; commands: "M4 9 L4 4 L9 4 M15 4 L20 4 L20 9 M20 15 L20 20 L15 20 M9 20 L4 20 L4 15"; stroke: Pal.text2; }
+            Icon { x: 10px; y: 6px; commands: Ico.fsBtn2; stroke: Pal.text2; }
             full-ta := TouchArea { clicked => { root.toggle-fullscreen(); } }
         }
         Rectangle {
             x: root.width - 44px; y: 0px; width: 44px; height: root.top-h;
             background: close-ta.has-hover ? #c42b1c : transparent;
-            Icon { x: 10px; y: 6px; commands: "M6 6 L18 18 M18 6 L6 18"; stroke: close-ta.has-hover ? #ffffff : Pal.text2; }
+            Icon { x: 10px; y: 6px; commands: Ico.closeBtn; stroke: close-ta.has-hover ? #ffffff : Pal.text2; }
             close-ta := TouchArea { clicked => { root.close-app(); } }
         }
     }
@@ -384,13 +396,13 @@ export component MainWindow inherits Window {
         x: 0; y: root.top-h; width: root.rail-w; height: root.height - root.top-h - root.bar-h;
         background: Pal.bg;
         Rectangle { x: 51px; width: 1px; height: parent.height; background: Pal.line; }
-        IconBtn { x: 9px; y: 11px; cmd: "M4 11 L12 4 L20 11 L20 20 L4 20 Z"; on: root.view == 0 && root.overlay == 0; clicked => { root.view = 0; root.rail(0); } }
-        IconBtn { x: 9px; y: 53px; cmd: "M4 4 L20 4 L20 20 L4 20 Z M10 8 L16 12 L10 16 Z"; on: root.view == 1 && root.overlay == 0; clicked => { root.view = 1; root.rail(1); } }
-        IconBtn { x: 9px; y: 95px; cmd: "M9 18 L9 6 L19 4 L19 16 M9 18 L7 18 M19 16 L17 16"; clicked => { root.rail(2); } }
-        IconBtn { x: 9px; y: 137px; cmd: "M12 10 L12 14 M8 8 Q12 4 16 8 M5 5 Q12 -2 19 5 M8 16 Q12 20 16 16"; clicked => { root.rail(3); } }
-        IconBtn { x: 9px; y: 179px; cmd: "M4 7 L16 7 M4 12 L16 12 M4 17 L11 17 M17 13 L17 20 L21 17"; clicked => { root.rail(4); } }
-        IconBtn { x: 9px; y: 221px; cmd: "M4 4 L4 9 L9 9 M4 9 Q6 4 12 4 Q20 4 20 12 Q20 20 12 20 Q6 20 4 15 M12 8 L12 12 L15 14"; clicked => { root.rail(5); } }
-        IconBtn { x: 9px; y: 263px; cmd: "M12 5 L12 19 M5 12 L19 12"; clicked => { root.open-files(); } }
+        IconBtn { x: 9px; y: 11px; cmd: Ico.view-home; on: root.view == 0 && root.overlay == 0; clicked => { root.view = 0; root.rail(0); } }
+        IconBtn { x: 9px; y: 53px; cmd: Ico.view-videos; fill-cmd: Ico.view-videos-fill; on: root.view == 1 && root.overlay == 0; clicked => { root.view = 1; root.rail(1); } }
+        IconBtn { x: 9px; y: 95px; cmd: Ico.view-music; clicked => { root.rail(2); } }
+        IconBtn { x: 9px; y: 137px; cmd: Ico.view-network; clicked => { root.rail(3); } }
+        IconBtn { x: 9px; y: 179px; cmd: Ico.view-playlists; fill-cmd: Ico.view-playlists-fill; clicked => { root.rail(4); } }
+        IconBtn { x: 9px; y: 221px; cmd: Ico.view-recent; clicked => { root.rail(5); } }
+        IconBtn { x: 9px; y: 263px; cmd: Ico.addBtn; clicked => { root.open-files(); } }
     }
 
     // Side panel (250px): folder header and file list, shown in both views
@@ -398,11 +410,11 @@ export component MainWindow inherits Window {
         x: root.rail-w; y: root.top-h; width: root.side-w; height: root.height - root.top-h - root.bar-h;
         background: Pal.bg2;
         Rectangle { x: 249px; y: 0px; width: 1px; height: parent.height; background: Pal.line; }
-        Icon { x: 10px; y: 13px; commands: "M19 12 L5 12 M11 6 L5 12 L11 18"; stroke: Pal.text2; }
+        Icon { x: 10px; y: 13px; commands: Ico.navBack; stroke: Pal.text2; }
         Text { x: 42px; y: 12px; width: 160px; height: 24px; text: root.crumb; color: Pal.text; font-size: 16px; font-weight: 600; vertical-alignment: center; overflow: elide; }
-        Text { x: 214px; y: 12px; width: 24px; height: 24px; text: "..."; color: Pal.muted; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+        Icon { x: 214px; y: 12px; commands: Ico.sideMore; stroke: Pal.muted; }
         Text { x: 42px; y: 46px; width: 160px; height: 16px; text: root.count-text; color: Pal.muted; font-size: 12px; vertical-alignment: center; }
-        Icon { x: 207px; y: 42px; commands: "M7 4 L7 20 M4 17 L7 20 L10 17 M17 20 L17 4 M14 7 L17 4 L20 7"; stroke: Pal.muted; }
+        Icon { x: 207px; y: 42px; commands: Ico.sortBtn; stroke: Pal.muted; }
         Rectangle { x: 8px; y: 78px; width: 236px; height: 1px; background: Pal.line; }
         Rectangle {
             x: 0px; y: 88px; width: root.side-w - 1px; height: parent.height - 88px; clip: true;
@@ -410,7 +422,7 @@ export component MainWindow inherits Window {
                 x: 8px; y: i * 34px; width: 236px; height: 34px; border-radius: 4px;
                 Icon {
                     x: 3px; y: 5px;
-                    commands: item.kind == 0 ? "M3 6 L10 6 L12 8 L21 8 L21 19 L3 19 Z" : (root.current == i ? "M7 5 L19 12 L7 19 Z" : "M4 5 L20 5 L20 19 L4 19 Z");
+                    commands: item.kind == 0 ? Ico.folder : (root.current == i ? Ico.play : Ico.row-video);
                     stroke: root.current == i ? Pal.accent : Pal.muted;
                 }
                 Text {
@@ -433,8 +445,8 @@ export component MainWindow inherits Window {
         clip: true;
 
         // Library toolbar (56px): back, forward, breadcrumbs, count, sort, grid, search
-        if root.view == 0: Icon { x: 33px; y: 16px; commands: "M19 12 L5 12 M11 6 L5 12 L11 18"; stroke: Pal.muted; }
-        if root.view == 0: Icon { x: 69px; y: 16px; commands: "M5 12 L19 12 M13 6 L19 12 L13 18"; stroke: Pal.dim; }
+        if root.view == 0: Icon { x: 33px; y: 16px; commands: Ico.navBack; stroke: Pal.muted; }
+        if root.view == 0: Icon { x: 69px; y: 16px; commands: Ico.navFwd; stroke: Pal.dim; }
         if root.view == 0: Rectangle {
             x: 106px; y: 12px; width: 600px; height: 32px;
             HorizontalLayout {
@@ -449,19 +461,19 @@ export component MainWindow inherits Window {
                         font-weight: i == root.crumbs.length - 1 ? 600 : 400;
                         vertical-alignment: center;
                     }
-                    if i < root.crumbs.length - 1: Text { text: ">"; color: Pal.muted; font-size: 11px; vertical-alignment: center; }
+                    if i < root.crumbs.length - 1: Icon { width: 12px; height: 12px; y: 6px; commands: Ico.chevron; stroke: Pal.muted; stroke-width: 1.2px; }
                 }
             }
         }
         if root.view == 0: Text { x: parent.width - 440px; y: 20px; width: 60px; height: 16px; text: root.count-text; color: Pal.muted; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
-        if root.view == 0: Icon { x: parent.width - 365px; y: 16px; commands: "M7 4 L7 20 M4 17 L7 20 L10 17 M17 20 L17 4 M14 7 L17 4 L20 7"; stroke: Pal.muted; }
-        if root.view == 0: Icon { x: parent.width - 329px; y: 16px; commands: "M4 4 L10 4 L10 10 L4 10 Z M14 4 L20 4 L20 10 L14 10 Z M4 14 L10 14 L10 20 L4 20 Z M14 14 L20 14 L20 20 L14 20 Z"; stroke: Pal.muted; }
+        if root.view == 0: Icon { x: parent.width - 365px; y: 16px; commands: Ico.sortBtn2; stroke: Pal.muted; }
+        if root.view == 0: Icon { x: parent.width - 329px; y: 16px; commands: Ico.viewToggle; stroke: Pal.muted; }
         if root.view == 0: Rectangle {
             x: parent.width - 296px; y: 12px; width: 230px; height: 32px; border-radius: 6px; background: Pal.panel2;
-            Icon { x: 4px; y: 4px; commands: "M5 5 L11 5 L11 11 L5 11 Z M10 10 L14 14"; stroke: Pal.muted; }
+            Icon { x: 4px; y: 4px; commands: Ico.search; stroke: Pal.muted; }
             Text { x: 30px; width: 190px; height: parent.height; text: root.search-text == "" ? "Search" : root.search-text; color: Pal.muted; font-size: 13px; vertical-alignment: center; }
         }
-        if root.view == 0: Text { x: parent.width - 60px; y: 12px; width: 30px; height: 32px; text: "..."; color: Pal.muted; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+        if root.view == 0: Icon { x: parent.width - 57px; y: 16px; commands: Ico.moreBtn; stroke: Pal.muted; }
         if root.view == 0: Rectangle { x: 15px; y: 56px; width: parent.width - 30px; height: 1px; background: Pal.panel2; }
 
         // Library grid (card positions come from Rust, relative to this area)
@@ -558,8 +570,8 @@ export component MainWindow inherits Window {
             CropField { x: 180px; y: 308px; width: 152px; label: "Bottom"; value: "0"; }
             CropField { x: 19px; y: 350px; width: 152px; label: "Left"; value: "0"; }
             CropField { x: 180px; y: 350px; width: 152px; label: "Right"; value: "0"; }
-            Icon { x: 345px; y: 312px; commands: "M10 14 L14 10 M8 12 L6 14 L6 18 L10 18 L12 16 M16 12 L18 10 L18 6 L14 6 L12 8"; stroke: Pal.muted; }
-            Icon { x: 345px; y: 355px; commands: "M10 14 L14 10 M8 12 L6 14 L6 18 L10 18 L12 16 M16 12 L18 10 L18 6 L14 6 L12 8"; stroke: Pal.muted; }
+            Icon { x: 345px; y: 312px; commands: Ico.link; stroke: Pal.muted; }
+            Icon { x: 345px; y: 355px; commands: Ico.link; stroke: Pal.muted; }
             Rectangle { x: 19px; y: 402px; width: 353px; height: 1px; background: Pal.line; }
             Text { x: 19px; y: 422px; width: 200px; height: 22px; text: "Filters"; color: Pal.text; font-size: 15px; font-weight: 600; vertical-alignment: center; }
             Text { x: 19px; y: 455px; width: 200px; height: 22px; text: "Brightness"; color: Pal.text2; font-size: 13px; vertical-alignment: center; }
@@ -574,7 +586,7 @@ export component MainWindow inherits Window {
             Rectangle {
                 x: 19px; y: 642px; width: 353px; height: 40px; border-radius: 6px; background: #26262680;
                 Text { x: 12px; width: 300px; height: parent.height; text: "Advanced settings"; color: Pal.muted; font-size: 13px; vertical-alignment: center; }
-                Icon { x: 320px; y: 8px; commands: "M9 6 L15 12 L9 18"; stroke: Pal.muted; }
+                Icon { x: 320px; y: 8px; commands: Ico.chevron; stroke: Pal.muted; }
             }
         }
 
@@ -602,7 +614,7 @@ export component MainWindow inherits Window {
             Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: Pal.line; }
             Text { x: 17px; y: 15px; width: 130px; height: 34px; text: "Preset"; color: Pal.text2; font-size: 13px; vertical-alignment: center; }
             QSelect { x: 163px; y: 15px; width: 220px; value: "Default"; }
-            Icon { x: 88px; y: 60px; commands: "M12 3 L14 5 L17 4 L18 7 L21 8 L20 11 L22 13 L20 15 L21 18 L18 19 L17 22 L14 21 L12 23 L10 21 L7 22 L6 19 L3 18 L4 15 L2 13 L4 11 L3 8 L6 7 L7 4 L10 5 Z M12 9 L15 12 L12 15 L9 12 Z"; stroke: Pal.muted; }
+            Icon { x: 88px; y: 60px; commands: Ico.setBtn; stroke: Pal.muted; }
             Text { x: 112px; y: 59px; width: 280px; height: 22px; text: "Open advanced settings"; color: Pal.muted; font-size: 13px; vertical-alignment: center; }
             TouchArea { x: 88px; y: 56px; width: 304px; height: 30px; clicked => { root.overlay = 2; root.settings-page = 0; } }
         }
@@ -613,18 +625,18 @@ export component MainWindow inherits Window {
         x: 0; y: root.height - root.bar-h; width: root.width; height: root.bar-h;
         background: Pal.bg;
         Rectangle { x: 0; y: 0; width: parent.width; height: 1px; background: Pal.line; }
-        IconBtn { x: 9px; y: 10px; cmd: "M6 5 L6 19 M18 5 L9 12 L18 19 Z"; clicked => { root.prev-track(); } }
+        IconBtn { x: 9px; y: 10px; cmd: Ico.prevBtn; fill-cmd: Ico.prevBtn-fill; clicked => { root.prev-track(); } }
         Rectangle {
             x: 46px; y: 14px; width: 46px; height: 24px; border-radius: 4px; background: Pal.accent;
             Icon {
                 x: 11px; y: 0px;
-                commands: root.playing ? "M8 5 L8 19 M16 5 L16 19" : "M7 5 L19 12 L7 19 Z";
+                commands: root.playing ? Ico.pause : Ico.play;
                 stroke: #141414;
                 fill: root.playing ? transparent : #141414;
             }
             TouchArea { clicked => { root.toggle-play(); } }
         }
-        IconBtn { x: 96px; y: 10px; cmd: "M18 5 L18 19 M6 5 L15 12 L6 19 Z"; clicked => { root.next-track(); } }
+        IconBtn { x: 96px; y: 10px; cmd: Ico.nextBtn; fill-cmd: Ico.nextBtn-fill; clicked => { root.next-track(); } }
         Text {
             x: 141px; y: 0px; width: 60px; height: parent.height;
             text: root.time-text; color: Pal.muted; font-size: 12px; vertical-alignment: center;
@@ -638,17 +650,17 @@ export component MainWindow inherits Window {
             x: parent.width - 372px; y: 0px; width: 64px; height: parent.height;
             text: root.len-text; color: Pal.muted; font-size: 12px; horizontal-alignment: right; vertical-alignment: center;
         }
-        IconBtn { x: parent.width - 296px; y: 10px; cmd: "M11 5 L6 9 L3 9 L3 15 L6 15 L11 19 Z M15 9 Q17 12 15 15 M18 6 Q22 12 18 18"; on: root.muted; clicked => { root.toggle-mute(); } }
+        IconBtn { x: parent.width - 296px; y: 10px; cmd: Ico.volume; on: root.muted; clicked => { root.toggle-mute(); } }
         VolBar {
             x: parent.width - 259px; y: 20px; width: 90px;
             value: root.volume / 100;
             changed(v) => { root.set-volume(v * 100); }
         }
-        IconBtn { x: parent.width - 150px; y: 10px; cmd: "M4 12 L4 12 M7 8 L7 16 M10 5 L10 19 M13 9 L13 15 M16 7 L16 17 M19 11 L19 13"; clicked => { root.overlay = 2; root.settings-page = 4; } }
-        IconBtn { x: parent.width - 113px; y: 10px; cmd: "M3 6 L21 6 L21 18 L3 18 Z M7 12 L11 12 M13 12 L17 12"; clicked => { root.overlay = 2; root.settings-page = 3; } }
+        IconBtn { x: parent.width - 150px; y: 10px; cmd: Ico.eqBtn; clicked => { root.overlay = 2; root.settings-page = 4; } }
+        IconBtn { x: parent.width - 113px; y: 10px; cmd: Ico.subBtn; clicked => { root.overlay = 2; root.settings-page = 3; } }
         IconBtn {
             x: parent.width - 77px; y: 10px; on: root.quick-open && root.view == 1;
-            cmd: "M12 3 L14 5 L17 4 L18 7 L21 8 L20 11 L22 13 L20 15 L21 18 L18 19 L17 22 L14 21 L12 23 L10 21 L7 22 L6 19 L3 18 L4 15 L2 13 L4 11 L3 8 L6 7 L7 4 L10 5 Z M12 9 L15 12 L12 15 L9 12 Z";
+            cmd: Ico.setBtn;
             clicked => {
                 if (root.view == 1) {
                     root.quick-open = !root.quick-open;
@@ -658,7 +670,7 @@ export component MainWindow inherits Window {
                 }
             }
         }
-        IconBtn { x: parent.width - 41px; y: 10px; cmd: "M4 7 L20 7 M4 12 L20 12 M4 17 L20 17"; clicked => { root.open-files(); } }
+        IconBtn { x: parent.width - 41px; y: 10px; cmd: Ico.listBtn; clicked => { root.open-files(); } }
     }
 
     // Settings overlay. Geometry measured from the original settings screen:
@@ -673,7 +685,7 @@ export component MainWindow inherits Window {
                 x: 0; y: 0; width: 231px; height: parent.height; background: Pal.bg2;
                 Rectangle {
                     x: 8px; y: 15px; width: 210px; height: 26px; border-radius: 4px; background: Pal.panel2;
-                    Icon { x: 6px; y: 1px; commands: "M5 5 L11 5 L11 11 L5 11 Z M10 10 L14 14"; stroke: Pal.muted; }
+                    Icon { x: 6px; y: 1px; commands: Ico.search; stroke: Pal.muted; }
                     Text { x: 28px; width: 170px; height: parent.height; text: "Search"; color: Pal.muted; font-size: 12px; vertical-alignment: center; }
                 }
                 Text { x: 22px; y: 65px; width: 150px; height: 18px; text: "App"; color: Pal.muted; font-size: 12px; vertical-alignment: center; }
@@ -737,13 +749,13 @@ export component MainWindow inherits Window {
                 QToggle { x: 626px; y: 545px; on: false; }
                 Rectangle { x: 0px; y: 586px; width: 690px; height: 32px; border-radius: 3px; background: Pal.panel2;
                     Text { x: 14px; width: 400px; height: parent.height; text: "Advanced settings"; color: Pal.muted; font-size: 13px; vertical-alignment: center; }
-                    Icon { x: 650px; y: 4px; commands: "M9 6 L15 12 L9 18"; stroke: Pal.muted; }
+                    Icon { x: 650px; y: 4px; commands: Ico.chevron; stroke: Pal.muted; }
                 }
                 Text { x: 0px; y: 638px; width: 300px; height: 24px; text: "Spatial sound"; color: Pal.text2; font-size: 13px; vertical-alignment: center; }
                 QToggle { x: 626px; y: 638px; on: false; }
                 Rectangle { x: 0px; y: 680px; width: 690px; height: 32px; border-radius: 3px; background: Pal.panel2;
                     Text { x: 14px; width: 400px; height: parent.height; text: "Advanced settings"; color: Pal.muted; font-size: 13px; vertical-alignment: center; }
-                    Icon { x: 650px; y: 4px; commands: "M9 6 L15 12 L9 18"; stroke: Pal.muted; }
+                    Icon { x: 650px; y: 4px; commands: Ico.chevron; stroke: Pal.muted; }
                 }
                 Text { x: 0px; y: 729px; width: 300px; height: 24px; text: "Stereo widening"; color: Pal.text2; font-size: 13px; vertical-alignment: center; }
                 QToggle { x: 626px; y: 729px; on: false; }

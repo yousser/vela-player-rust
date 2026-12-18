@@ -98,6 +98,15 @@ jobs:
           $ErrorActionPreference = "Stop"
           & tools\run_gui_exe.ps1 -Exe "target\release\vela-player.exe" -Arguments @("--selftest", "dist\clip.mp4") -Expect "played about"
 
+      - name: Self-test (real window plays a clip through the open path)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # Runs the real window with the software renderer for about two seconds. The clip
+          # goes through the same code as the Open button and double-click, and video frames
+          # must reach the window.
+          & tools\run_gui_exe.ps1 -Exe "target\release\vela-player.exe" -Arguments @("--selftest-window", "dist\clip.mp4") -Expect "window played"
+
       - name: Clean run from the zip (only Windows folders on PATH)
         shell: pwsh
         run: |
@@ -113,6 +122,7 @@ jobs:
             Push-Location $env:RUNNER_TEMP
             & "$env:GITHUB_WORKSPACE\tools\run_gui_exe.ps1" -Exe $exe -Arguments @("--selftest") -Expect "libVLC"
             & "$env:GITHUB_WORKSPACE\tools\run_gui_exe.ps1" -Exe $exe -Arguments @("--selftest", $clip) -Expect "played about"
+            & "$env:GITHUB_WORKSPACE\tools\run_gui_exe.ps1" -Exe $exe -Arguments @("--selftest-window", $clip) -Expect "window played"
           } finally {
             Pop-Location
             $env:PATH = $savedPath

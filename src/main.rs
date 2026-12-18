@@ -5,19 +5,26 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
+mod diag;
 mod library;
 mod vlc;
+mod winapi;
 
 slint::include_modules!();
 
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const SPEEDS: [f32; 5] = [0.5, 1.0, 1.25, 1.5, 2.0];
-const MEDIA_EXTS: [&str; 10] = ["mp4", "mkv", "avi", "mov", "webm", "mp3", "flac", "wav", "ogg", "m4a"];
+
+/// Set by the headless checks. The checks play with dummy audio, because the CI runner has no sound card.
+static CHECK: AtomicBool = AtomicBool::new(false);
 
 /// Headless checks used by CI. `--selftest` starts libVLC and prints its version.
 /// `--selftest <file>` also plays the file for about two seconds with dummy outputs.
@@ -26,6 +33,7 @@ fn selftest(file: Option<&str>) -> i32 {
     let inst = match vlc::Instance::new(&args) {
         Ok(i) => i,
         Err(e) => {
+            diag::log(&format!("selftest: {e}"));
             eprintln!("selftest: {e}");
             return 2;
         }
@@ -57,6 +65,78 @@ fn selftest(file: Option<&str>) -> i32 {
     0
 }
 
+/// `--selftest-window [file]`: runs the real window (software renderer) for about two
+/// seconds. The file goes through the same path as the Open button and double-click,
+/// and video frames must reach the window. Exit 0 means it worked.
+fn selftest_window(file: Option<&str>) -> i32 {
+    CHECK.store(true, Ordering::SeqCst);
+    let ui = match MainWindow::new() {
+        Ok(u) => u,
+        Err(e) => {
+            eprintln!("selftest: window could not be created: {e}");
+            return 2;
+        }
+    };
+    let files: Vec<PathBuf> = file.map(|f| vec![PathBuf::from(f)]).unwrap_or_default();
+    ui.global::<Pal>().set_light(false);
+    ui.set_overlay(0);
+    ui.set_status(SharedString::default());
+    ui.set_volume(50.0);
+    let rows = rows_for(&files);
+    set_items(&ui, &rows);
+    set_library_meta(&ui, &["Library"], rows.len());
+    let app = new_app(config::load(), files, false);
+    wire(&ui, &app);
+    let _tick = start_timer(&ui, &app);
+    if !app.borrow().queue.is_empty() {
+        play_index(&ui, &app, 0);
+    }
+    let code = Rc::new(Cell::new(0));
+    let finish = Timer::default();
+    {
+        let (a, u, c) = (app.clone(), ui.as_weak(), code.clone());
+        finish.start(TimerMode::SingleShot, Duration::from_secs(2), move || {
+            let status = u.upgrade().map(|ui| ui.get_status().to_string()).unwrap_or_default();
+            let (result, text) = window_report(&a.borrow(), &status);
+            say(format_args!("{text}"));
+            c.set(result);
+            let _ = slint::quit_event_loop();
+        });
+    }
+    if let Err(e) = ui.show().and_then(|_| slint::run_event_loop()) {
+        eprintln!("selftest: window failed: {e}");
+        return 2;
+    }
+    drop(finish);
+    code.get()
+}
+
+/// Turns the state after the window run into an exit code and one line of text.
+fn window_report(st: &App, status: &str) -> (i32, String) {
+    if !status.is_empty() {
+        return (5, format!("selftest: {status}"));
+    }
+    let has_file = !st.queue.is_empty();
+    let Some(p) = st.player.as_ref() else {
+        return if has_file {
+            (3, "selftest: player was not created".into())
+        } else {
+            (0, "window opened".into())
+        };
+    };
+    if p.state() == vlc::STATE_ERROR {
+        return (5, "selftest: playback error".into());
+    }
+    if !has_file {
+        return (0, "window opened".into());
+    }
+    let frames = p.frame_count();
+    if frames == 0 {
+        return (6, format!("selftest: window played but no video frames arrived, state {}", p.state()));
+    }
+    (0, format!("window played about {} ms, frames {frames}", p.time_ms()))
+}
+
 /// Prints one line for the self-test. A closed or missing pipe must not panic the
 /// program (a GUI-subsystem exe can lose its pipe early), so write errors are ignored.
 fn say(text: std::fmt::Arguments) {
@@ -74,6 +154,18 @@ struct App {
     qpos: usize,
     speed: usize,
     demo: bool,
+}
+
+fn new_app(cfg: config::Config, queue: Vec<PathBuf>, demo: bool) -> Rc<RefCell<App>> {
+    Rc::new(RefCell::new(App {
+        player: None,
+        inst: None,
+        cfg,
+        queue,
+        qpos: 0,
+        speed: 1,
+        demo,
+    }))
 }
 
 /// Clock text in hours:minutes:seconds, always two digits per field.
@@ -120,6 +212,19 @@ fn player_rows() -> Vec<Row> {
     demo_rows().into_iter().skip(6).collect()
 }
 
+fn rows_for(paths: &[PathBuf]) -> Vec<Row> {
+    paths
+        .iter()
+        .map(|p| (library::title_of(p), library::folder_of(p), String::new()))
+        .collect()
+}
+
+fn library_rows(folders: &[String]) -> (Vec<PathBuf>, Vec<Row>) {
+    let paths = library::scan(folders);
+    let rows = rows_for(&paths);
+    (paths, rows)
+}
+
 fn set_items(ui: &MainWindow, rows: &[Row]) {
     let items: Vec<LibItem> = rows
         .iter()
@@ -149,13 +254,21 @@ fn set_library_meta(ui: &MainWindow, crumbs: &[&str], count: usize) {
     ui.set_count_text(SharedString::from(label.as_str()));
 }
 
-fn library_rows(folders: &[String]) -> (Vec<PathBuf>, Vec<Row>) {
-    let paths = library::scan(folders);
-    let rows = paths
-        .iter()
-        .map(|p| (library::title_of(p), library::folder_of(p), String::new()))
-        .collect();
-    (paths, rows)
+/// Makes the given files the queue (library grid and side list) and plays the first one.
+/// Used by the Open button and by drag and drop.
+fn open_paths(ui: &MainWindow, app: &Rc<RefCell<App>>, picked: Vec<PathBuf>) {
+    if picked.is_empty() {
+        return;
+    }
+    let rows = rows_for(&picked);
+    set_items(ui, &rows);
+    set_library_meta(ui, &["Library"], rows.len());
+    {
+        let mut st = app.borrow_mut();
+        st.queue = picked;
+        st.demo = false;
+    }
+    play_index(ui, app, 0);
 }
 
 fn play_index(ui: &MainWindow, app: &Rc<RefCell<App>>, idx: usize) {
@@ -165,9 +278,11 @@ fn play_index(ui: &MainWindow, app: &Rc<RefCell<App>>, idx: usize) {
     };
     a.qpos = idx;
     if a.inst.is_none() {
-        match vlc::Instance::new(&["--intf=dummy", "--no-video-title-show", "--no-osd", "--vout=vmem", "--aout=any"]) {
+        let aout = if CHECK.load(Ordering::SeqCst) { "--aout=dummy" } else { "--aout=any" };
+        match vlc::Instance::new(&["--intf=dummy", "--no-video-title-show", "--no-osd", "--vout=vmem", aout]) {
             Ok(i) => a.inst = Some(i),
             Err(e) => {
+                diag::log(&format!("libVLC instance failed: {e}"));
                 ui.set_status(SharedString::from(e.as_str()));
                 return;
             }
@@ -175,7 +290,9 @@ fn play_index(ui: &MainWindow, app: &Rc<RefCell<App>>, idx: usize) {
     }
     let volume = a.cfg.volume;
     let rate = SPEEDS[a.speed];
-    let inst = a.inst.take().expect("instance just created");
+    let Some(inst) = a.inst.take() else {
+        return;
+    };
     if a.player.is_none() {
         match vlc::Player::new(&inst, volume) {
             Ok(p) => a.player = Some(p),
@@ -198,7 +315,10 @@ fn play_index(ui: &MainWindow, app: &Rc<RefCell<App>>, idx: usize) {
             ui.set_view(1);
             ui.set_status(SharedString::default());
         }
-        Some(Err(e)) => ui.set_status(SharedString::from(e.as_str())),
+        Some(Err(e)) => {
+            diag::log(&format!("open failed: {e}"));
+            ui.set_status(SharedString::from(e.as_str()));
+        }
         None => {}
     }
 }
@@ -212,7 +332,7 @@ fn push_frame(ui: &MainWindow, w: u32, h: u32, rgba: &[u8]) {
 fn tick(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     let mut ended = false;
     {
-        let a = app.borrow_mut();
+        let a = app.borrow();
         let Some(p) = a.player.as_ref() else {
             return;
         };
@@ -237,10 +357,71 @@ fn tick(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     }
 }
 
+thread_local! {
+    /// Whether the window icon and the drag-and-drop hook are installed.
+    static HOOKED: Cell<bool> = const { Cell::new(false) };
+    /// Files dropped on the window, waiting for the UI tick to open them.
+    static DROPPED: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The Win32 window handle of the Slint window, for the icon.
+fn hwnd_of(ui: &MainWindow) -> Option<isize> {
+    let wh = ui.window().window_handle();
+    let handle = wh.window_handle().ok()?;
+    match handle.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+        _ => None,
+    }
+}
+
+/// Installs the window icon and the drop hook once the native window exists, then
+/// opens whatever was dropped since the last tick.
+fn window_hooks(ui: &MainWindow, app: &Rc<RefCell<App>>) {
+    if !HOOKED.with(|h| h.get()) {
+        if !ui.window().has_winit_window() {
+            return;
+        }
+        if let Some(hwnd) = hwnd_of(ui) {
+            winapi::set_window_icon(hwnd);
+        }
+        ui.window().on_winit_window_event(|_, event| {
+            if let winit::event::WindowEvent::DroppedFile(p) = event {
+                DROPPED.with(|d| d.borrow_mut().push(p.clone()));
+            }
+            EventResult::Propagate
+        });
+        HOOKED.with(|h| h.set(true));
+    }
+    let dropped = DROPPED.with(|d| std::mem::take(&mut *d.borrow_mut()));
+    if dropped.is_empty() {
+        return;
+    }
+    let media: Vec<PathBuf> = dropped.into_iter().filter(|p| library::is_media(p)).collect();
+    if media.is_empty() {
+        ui.set_status(SharedString::from("This file type cannot be played."));
+        return;
+    }
+    open_paths(ui, app, media);
+}
+
+/// Runs the 33 ms UI timer: window hooks first, then the playback state.
+fn start_timer(ui: &MainWindow, app: &Rc<RefCell<App>>) -> Timer {
+    let weak = ui.as_weak();
+    let timer = Timer::default();
+    let a = app.clone();
+    timer.start(TimerMode::Repeated, Duration::from_millis(33), move || {
+        if let Some(ui) = weak.upgrade() {
+            window_hooks(&ui, &a);
+            tick(&ui, &a);
+        }
+    });
+    timer
+}
+
 fn save(app: &Rc<RefCell<App>>) {
     let a = app.borrow();
     if let Err(e) = config::save(&a.cfg) {
-        eprintln!("settings were not saved: {e}");
+        diag::log(&format!("settings were not saved: {e}"));
     }
 }
 
@@ -277,8 +458,9 @@ fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     ui.on_set_volume(move |v| {
         let mut st = a.borrow_mut();
         st.cfg.volume = v.round() as i32;
+        let vol = st.cfg.volume;
         if let Some(p) = st.player.as_ref() {
-            p.set_volume(st.cfg.volume);
+            p.set_volume(vol);
         }
     });
 
@@ -347,23 +529,10 @@ fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
         };
         let picked = rfd::FileDialog::new()
             .set_title("Open media")
-            .add_filter("Media", &MEDIA_EXTS[..])
+            .add_filter("Media", library::MEDIA_EXTS)
             .pick_files()
             .unwrap_or_default();
-        if picked.is_empty() {
-            return;
-        }
-        let rows: Vec<Row> = picked
-            .iter()
-            .map(|p| (library::title_of(p), library::folder_of(p), String::new()))
-            .collect();
-        set_items(&ui, &rows);
-        set_library_meta(&ui, &["Library"], rows.len());
-        {
-            let mut st = a.borrow_mut();
-            st.queue = picked;
-        }
-        play_index(&ui, &a, 0);
+        open_paths(&ui, &a, picked);
     });
 
     let weak = ui.as_weak();
@@ -531,30 +700,49 @@ mod console {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = std::env::args().collect();
-    if matches!(args.get(1).map(String::as_str), Some("--selftest") | Some("--screenshot")) {
-        #[cfg(windows)]
-        console::attach_to_parent();
+/// Runs the requested mode and returns the process exit code.
+fn run(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
+    match args.get(1).map(String::as_str) {
+        Some("--selftest") => Ok(selftest(args.get(2).map(String::as_str))),
+        Some("--selftest-window") => Ok(selftest_window(args.get(2).map(String::as_str))),
+        Some("--screenshot") => {
+            let out = args.get(2).ok_or("usage: --screenshot <out.png> [screen]")?;
+            let screen = args.get(3).map(String::as_str).unwrap_or("library");
+            screenshot(out, screen)?;
+            Ok(0)
+        }
+        _ => {
+            gui(args)?;
+            Ok(0)
+        }
     }
-    if args.get(1).map(String::as_str) == Some("--selftest") {
-        std::process::exit(selftest(args.get(2).map(String::as_str)));
-    }
-    if args.get(1).map(String::as_str) == Some("--screenshot") {
-        let out = args.get(2).ok_or("usage: --screenshot <out.png> [screen]")?;
-        let screen = args.get(3).map(String::as_str).unwrap_or("library");
-        return screenshot(out, screen);
-    }
+}
 
+/// The normal program: the library window, with any files given on the command line queued.
+fn gui(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let demo = args.iter().any(|a| a == "--demo");
     let files: Vec<PathBuf> = args[1..].iter().filter(|a| !a.starts_with("--")).map(PathBuf::from).collect();
     let cfg = config::load();
+    let crumb_label = if demo {
+        "Series".to_string()
+    } else {
+        cfg.library_folders
+            .last()
+            .and_then(|f| Path::new(f).file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Library".to_string())
+    };
+    // A file given on the command line (Open with, double-click) goes straight to the player,
+    // so the first-run onboarding does not cover it.
+    let overlay = if files.is_empty() && cfg.dark && cfg.library_folders.is_empty() && !demo { 1 } else { 0 };
+    let light = !cfg.dark;
+    let volume = cfg.volume as f32;
 
     let ui = MainWindow::new()?;
-    ui.global::<Pal>().set_light(!cfg.dark);
-    ui.set_overlay(if cfg.dark && cfg.library_folders.is_empty() && !demo { 1 } else { 0 });
+    ui.global::<Pal>().set_light(light);
+    ui.set_overlay(overlay);
     ui.set_status(SharedString::default());
-    ui.set_volume(cfg.volume as f32);
+    ui.set_volume(volume);
 
     let (queue, rows) = if demo {
         (Vec::new(), demo_rows())
@@ -562,19 +750,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         library_rows(&cfg.library_folders)
     };
     set_items(&ui, &rows);
-    let crumb_name = cfg.library_folders.last().and_then(|f| Path::new(f).file_name()).map(|n| n.to_string_lossy().into_owned());
-    let crumb_label = if demo { "Series".to_string() } else { crumb_name.unwrap_or_else(|| "Library".to_string()) };
     set_library_meta(&ui, &["Library", crumb_label.as_str()], queue.len().max(rows.len()));
 
-    let app = Rc::new(RefCell::new(App {
-        player: None,
-        inst: None,
-        cfg,
-        queue,
-        qpos: 0,
-        speed: 1,
-        demo,
-    }));
+    let app = new_app(cfg, queue, demo);
     wire(&ui, &app);
 
     if !files.is_empty() {
@@ -582,16 +760,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         play_index(&ui, &app, 0);
     }
 
-    let weak = ui.as_weak();
-    let timer = Timer::default();
-    let a = app.clone();
-    timer.start(TimerMode::Repeated, Duration::from_millis(33), move || {
-        if let Some(ui) = weak.upgrade() {
-            tick(&ui, &a);
-        }
-    });
-
+    let _timer = start_timer(&ui, &app);
     ui.run()?;
-    drop(timer);
     Ok(())
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let checking = matches!(
+        args.get(1).map(String::as_str),
+        Some("--selftest") | Some("--selftest-window") | Some("--screenshot")
+    );
+    if checking {
+        #[cfg(windows)]
+        console::attach_to_parent();
+    }
+    // Checks never show a dialog, because nobody would click it on the CI runner.
+    diag::set_quiet(checking);
+    diag::init();
+    diag::install_panic_hook();
+    let code = match run(&args) {
+        Ok(code) => code,
+        Err(e) => {
+            diag::log(&format!("startup error: {e}"));
+            diag::fatal("Vela Player could not start.");
+            1
+        }
+    };
+    std::process::exit(code);
 }

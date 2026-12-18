@@ -1,15 +1,19 @@
 //! Minimal libVLC 3.x binding. Only the calls Vela Player needs are declared.
 //!
-//! On Windows the functions are resolved straight from libvlc.dll with
-//! `raw-dylib`, so the official VLC zip (which has no .lib files) is enough
-//! to link. Video frames are taken through the vmem callbacks: libVLC writes
-//! BGRA pixels into a buffer that we own, and the UI thread copies them out.
+//! libvlc.dll is loaded at run time from the program folder (LoadLibraryW), not
+//! linked at build time. That way a missing or broken libvlc.dll shows a clear
+//! message and a log line instead of an unexplained loader error, and the VLC
+//! plugins are found next to the program. Video frames are taken through the
+//! vmem callbacks: libVLC writes BGRA pixels into a buffer that we own, and the
+//! UI thread copies them out.
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use crate::{diag, winapi};
 
 pub const STATE_ENDED: c_int = 6;
 pub const STATE_ERROR: c_int = 7;
@@ -27,35 +31,108 @@ type Lock = unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> *mut c_void;
 type Unlock = unsafe extern "C" fn(*mut c_void, *mut c_void, *const *mut c_void);
 type Display = unsafe extern "C" fn(*mut c_void, *mut c_void);
 
-#[cfg_attr(windows, link(name = "libvlc", kind = "raw-dylib"))]
-extern "C" {
-    fn libvlc_new(argc: c_int, argv: *const *const c_char) -> *mut c_void;
-    fn libvlc_release(inst: *mut c_void);
-    fn libvlc_get_version() -> *const c_char;
-    fn libvlc_media_new_path(inst: *mut c_void, path: *const c_char) -> *mut c_void;
-    fn libvlc_media_release(media: *mut c_void);
-    fn libvlc_media_player_new(inst: *mut c_void) -> *mut c_void;
-    fn libvlc_media_player_release(mp: *mut c_void);
-    fn libvlc_media_player_set_media(mp: *mut c_void, media: *mut c_void);
-    fn libvlc_media_player_play(mp: *mut c_void) -> c_int;
-    fn libvlc_media_player_set_pause(mp: *mut c_void, do_pause: c_int);
-    fn libvlc_media_player_stop(mp: *mut c_void);
-    fn libvlc_media_player_get_time(mp: *mut c_void) -> i64;
-    fn libvlc_media_player_set_time(mp: *mut c_void, time: i64);
-    fn libvlc_media_player_get_length(mp: *mut c_void) -> i64;
-    fn libvlc_media_player_is_playing(mp: *mut c_void) -> c_int;
-    fn libvlc_media_player_get_state(mp: *mut c_void) -> c_int;
-    fn libvlc_media_player_set_rate(mp: *mut c_void, rate: f32) -> c_int;
-    fn libvlc_media_player_set_position(mp: *mut c_void, pos: f32);
-    fn libvlc_audio_set_volume(mp: *mut c_void, volume: c_int) -> c_int;
-    fn libvlc_audio_set_mute(mp: *mut c_void, status: c_int);
-    fn libvlc_audio_get_track_description(mp: *mut c_void) -> *mut TrackDescription;
-    fn libvlc_audio_set_track(mp: *mut c_void, track: c_int) -> c_int;
-    fn libvlc_video_get_spu_description(mp: *mut c_void) -> *mut TrackDescription;
-    fn libvlc_video_set_spu(mp: *mut c_void, spu: c_int) -> c_int;
-    fn libvlc_track_description_list_release(list: *mut TrackDescription);
-    fn libvlc_video_set_format_callbacks(mp: *mut c_void, setup: Option<FormatSetup>, cleanup: Option<FormatCleanup>);
-    fn libvlc_video_set_callbacks(mp: *mut c_void, lock: Option<Lock>, unlock: Option<Unlock>, display: Option<Display>, opaque: *mut c_void);
+/// Declares every libVLC function we use. Each one is looked up by name in libvlc.dll.
+macro_rules! libvlc_api {
+    ($( $name:ident : ($($arg:ty),*) -> $ret:ty ),* $(,)?) => {
+        #[allow(non_snake_case)]
+        struct Api {
+            $( $name: unsafe extern "C" fn($($arg),*) -> $ret, )*
+        }
+
+        impl Api {
+            fn load(module: *mut c_void) -> Result<Api, String> {
+                Ok(Api {
+                    $( $name: {
+                        let p = winapi::proc_address(module, stringify!($name));
+                        if p.is_null() {
+                            return Err(format!("libvlc.dll does not export {}", stringify!($name)));
+                        }
+                        // SAFETY: the export has the C signature declared in this table.
+                        unsafe { std::mem::transmute::<*mut c_void, unsafe extern "C" fn($($arg),*) -> $ret>(p) }
+                    }, )*
+                })
+            }
+        }
+    };
+}
+
+libvlc_api! {
+    libvlc_new: (c_int, *const *const c_char) -> *mut c_void,
+    libvlc_release: (*mut c_void) -> (),
+    libvlc_get_version: () -> *const c_char,
+    libvlc_errmsg: () -> *const c_char,
+    libvlc_media_new_path: (*mut c_void, *const c_char) -> *mut c_void,
+    libvlc_media_release: (*mut c_void) -> (),
+    libvlc_media_player_new: (*mut c_void) -> *mut c_void,
+    libvlc_media_player_release: (*mut c_void) -> (),
+    libvlc_media_player_set_media: (*mut c_void, *mut c_void) -> (),
+    libvlc_media_player_play: (*mut c_void) -> c_int,
+    libvlc_media_player_set_pause: (*mut c_void, c_int) -> (),
+    libvlc_media_player_stop: (*mut c_void) -> (),
+    libvlc_media_player_get_time: (*mut c_void) -> i64,
+    libvlc_media_player_set_time: (*mut c_void, i64) -> (),
+    libvlc_media_player_get_length: (*mut c_void) -> i64,
+    libvlc_media_player_is_playing: (*mut c_void) -> c_int,
+    libvlc_media_player_get_state: (*mut c_void) -> c_int,
+    libvlc_media_player_set_rate: (*mut c_void, f32) -> c_int,
+    libvlc_media_player_set_position: (*mut c_void, f32) -> (),
+    libvlc_audio_set_volume: (*mut c_void, c_int) -> c_int,
+    libvlc_audio_set_mute: (*mut c_void, c_int) -> (),
+    libvlc_audio_get_track_description: (*mut c_void) -> *mut TrackDescription,
+    libvlc_audio_set_track: (*mut c_void, c_int) -> c_int,
+    libvlc_video_get_spu_description: (*mut c_void) -> *mut TrackDescription,
+    libvlc_video_set_spu: (*mut c_void, c_int) -> c_int,
+    libvlc_track_description_list_release: (*mut TrackDescription) -> (),
+    libvlc_video_set_format_callbacks: (*mut c_void, Option<FormatSetup>, Option<FormatCleanup>) -> (),
+    libvlc_video_set_callbacks: (*mut c_void, Option<Lock>, Option<Unlock>, Option<Display>, *mut c_void) -> (),
+}
+
+static API: OnceLock<Api> = OnceLock::new();
+
+fn api() -> &'static Api {
+    API.get().expect("libVLC is loaded before any call")
+}
+
+/// Loads libvlc.dll from the program folder once. Every failure has a message the
+/// member can act on; the Windows error code goes to the log only.
+pub fn load_libvlc() -> Result<(), String> {
+    if API.get().is_some() {
+        return Ok(());
+    }
+    let dir = winapi::exe_dir().ok_or("Vela Player could not find its own folder.")?;
+    let dll = dir.join("libvlc.dll");
+    if !dll.is_file() {
+        diag::log(&format!("libvlc.dll not found at {}", dll.display()));
+        return Err(format!(
+            "libvlc.dll is missing from {}. Unzip the whole Vela-Player-win64 folder and start vela-player.exe from it.",
+            dir.display()
+        ));
+    }
+    if !dir.join("plugins").is_dir() {
+        diag::log(&format!("plugins folder not found under {}", dir.display()));
+        return Err(format!(
+            "The plugins folder is missing from {}. Unzip the whole Vela-Player-win64 folder again.",
+            dir.display()
+        ));
+    }
+    winapi::set_dll_directory(&dir);
+    let module = winapi::load_library(&dll).map_err(|code| {
+        diag::log(&format!("LoadLibraryW failed for {} with Windows error {code}", dll.display()));
+        "libvlc.dll could not be loaded. Unzip the whole folder again and start vela-player.exe from it.".to_string()
+    })?;
+    let api = Api::load(module).map_err(|e| {
+        diag::log(&e);
+        "libvlc.dll is not the expected VLC 3.0 build. Use the zip from the Releases page.".to_string()
+    })?;
+    let _ = API.set(api);
+    diag::log(&format!("libVLC loaded from {}", dll.display()));
+    Ok(())
+}
+
+/// The plugins folder that ships next to vela-player.exe.
+fn plugins_dir() -> Result<std::path::PathBuf, String> {
+    let dir = winapi::exe_dir().ok_or("Vela Player could not find its own folder.")?;
+    Ok(dir.join("plugins"))
 }
 
 /// Decoded frame slot shared between libVLC threads and the UI thread.
@@ -120,6 +197,17 @@ unsafe extern "C" fn vmem_display(opaque: *mut c_void, _picture: *mut c_void) {
     s.frames += 1;
 }
 
+/// The last libVLC error text, for the log only.
+fn last_vlc_error() -> String {
+    unsafe {
+        let p = (api().libvlc_errmsg)();
+        if p.is_null() {
+            return "no detail".into();
+        }
+        CStr::from_ptr(p).to_string_lossy().into_owned()
+    }
+}
+
 pub struct Instance {
     raw: *mut c_void,
 }
@@ -129,18 +217,31 @@ unsafe impl Send for Instance {}
 
 impl Instance {
     pub fn new(args: &[&str]) -> Result<Self, String> {
-        let cargs: Vec<CString> = args.iter().map(|a| CString::new(*a).expect("argument without NUL")).collect();
+        load_libvlc()?;
+        let plugins = plugins_dir()?;
+        let mut all: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        all.push(format!("--plugin-path={}", plugins.display()));
+        let cargs: Vec<CString> = all
+            .iter()
+            .map(|a| CString::new(a.as_str()).map_err(|_| "an option has a NUL character".to_string()))
+            .collect::<Result<_, _>>()?;
         let argv: Vec<*const c_char> = cargs.iter().map(|c| c.as_ptr()).collect();
-        let raw = unsafe { libvlc_new(argv.len() as c_int, argv.as_ptr()) };
+        let raw = unsafe { (api().libvlc_new)(argv.len() as c_int, argv.as_ptr()) };
         if raw.is_null() {
-            return Err("libVLC could not start".into());
+            diag::log(&format!(
+                "libvlc_new failed (plugins at {}, plugin cache present: {}): {}",
+                plugins.display(),
+                plugins.join("plugins.dat").is_file(),
+                last_vlc_error()
+            ));
+            return Err("libVLC could not start. Its plugins folder may be damaged; see vela-player.log.".into());
         }
         Ok(Instance { raw })
     }
 
     pub fn version() -> String {
         unsafe {
-            let p = libvlc_get_version();
+            let p = (api().libvlc_get_version)();
             if p.is_null() {
                 return "unknown".into();
             }
@@ -151,7 +252,7 @@ impl Instance {
 
 impl Drop for Instance {
     fn drop(&mut self) {
-        unsafe { libvlc_release(self.raw) };
+        unsafe { (api().libvlc_release)(self.raw) };
     }
 }
 
@@ -163,32 +264,35 @@ pub struct Player {
 
 impl Player {
     pub fn new(inst: &Instance, vol: i32) -> Result<Self, String> {
-        let mp = unsafe { libvlc_media_player_new(inst.raw) };
+        let mp = unsafe { (api().libvlc_media_player_new)(inst.raw) };
         if mp.is_null() {
+            diag::log(&format!("libvlc_media_player_new failed: {}", last_vlc_error()));
             return Err("libVLC could not create a player".into());
         }
         let slot: Shared = Arc::new(Mutex::new(FrameSlot::default()));
         let raw_slot = Box::into_raw(Box::new(slot.clone()));
         ACTIVE_SLOT.store(Arc::as_ptr(&slot) as *mut Mutex<FrameSlot>, Ordering::SeqCst);
         unsafe {
-            libvlc_video_set_format_callbacks(mp, Some(format_setup), Some(format_cleanup));
-            libvlc_video_set_callbacks(mp, Some(vmem_lock), Some(vmem_unlock), Some(vmem_display), raw_slot as *mut c_void);
-            libvlc_audio_set_volume(mp, vol.clamp(0, 200));
+            (api().libvlc_video_set_format_callbacks)(mp, Some(format_setup), Some(format_cleanup));
+            (api().libvlc_video_set_callbacks)(mp, Some(vmem_lock), Some(vmem_unlock), Some(vmem_display), raw_slot as *mut c_void);
+            (api().libvlc_audio_set_volume)(mp, vol.clamp(0, 200));
         }
         Ok(Player { mp, slot, raw_slot })
     }
 
     pub fn open(&mut self, inst: &Instance, path: &Path) -> Result<(), String> {
-        let cpath = CString::new(path.to_string_lossy().as_bytes()).map_err(|_| "bad file name".to_string())?;
-        let media = unsafe { libvlc_media_new_path(inst.raw, cpath.as_ptr()) };
+        let cpath = CString::new(path.to_string_lossy().as_bytes()).map_err(|_| "This file name cannot be used.".to_string())?;
+        let media = unsafe { (api().libvlc_media_new_path)(inst.raw, cpath.as_ptr()) };
         if media.is_null() {
-            return Err("file could not be opened".into());
+            diag::log(&format!("libvlc_media_new_path failed for a file: {}", last_vlc_error()));
+            return Err("This file could not be opened.".into());
         }
         unsafe {
-            libvlc_media_player_set_media(self.mp, media);
-            libvlc_media_release(media);
-            if libvlc_media_player_play(self.mp) != 0 {
-                return Err("playback could not start".into());
+            (api().libvlc_media_player_set_media)(self.mp, media);
+            (api().libvlc_media_release)(media);
+            if (api().libvlc_media_player_play)(self.mp) != 0 {
+                diag::log(&format!("libvlc_media_player_play failed: {}", last_vlc_error()));
+                return Err("Playback could not start for this file.".into());
             }
         }
         Ok(())
@@ -196,66 +300,66 @@ impl Player {
 
     pub fn toggle_pause(&self) {
         unsafe {
-            if libvlc_media_player_is_playing(self.mp) != 0 {
-                libvlc_media_player_set_pause(self.mp, 1);
+            if (api().libvlc_media_player_is_playing)(self.mp) != 0 {
+                (api().libvlc_media_player_set_pause)(self.mp, 1);
             } else {
-                libvlc_media_player_set_pause(self.mp, 0);
+                (api().libvlc_media_player_set_pause)(self.mp, 0);
             }
         }
     }
 
     pub fn is_playing(&self) -> bool {
-        unsafe { libvlc_media_player_is_playing(self.mp) != 0 }
+        unsafe { (api().libvlc_media_player_is_playing)(self.mp) != 0 }
     }
 
     pub fn state(&self) -> c_int {
-        unsafe { libvlc_media_player_get_state(self.mp) }
+        unsafe { (api().libvlc_media_player_get_state)(self.mp) }
     }
 
     pub fn time_ms(&self) -> i64 {
-        unsafe { libvlc_media_player_get_time(self.mp) }
+        unsafe { (api().libvlc_media_player_get_time)(self.mp) }
     }
 
     pub fn length_ms(&self) -> i64 {
-        unsafe { libvlc_media_player_get_length(self.mp) }
+        unsafe { (api().libvlc_media_player_get_length)(self.mp) }
     }
 
     pub fn seek_fraction(&self, f: f32) {
-        unsafe { libvlc_media_player_set_position(self.mp, f.clamp(0.0, 1.0)) };
+        unsafe { (api().libvlc_media_player_set_position)(self.mp, f.clamp(0.0, 1.0)) };
     }
 
     pub fn seek_ms(&self, ms: i64) {
-        unsafe { libvlc_media_player_set_time(self.mp, ms.max(0)) };
+        unsafe { (api().libvlc_media_player_set_time)(self.mp, ms.max(0)) };
     }
 
     pub fn set_volume(&self, vol: i32) {
-        unsafe { libvlc_audio_set_volume(self.mp, vol.clamp(0, 200)) };
+        unsafe { (api().libvlc_audio_set_volume)(self.mp, vol.clamp(0, 200)) };
     }
 
     pub fn set_mute(&self, mute: bool) {
-        unsafe { libvlc_audio_set_mute(self.mp, mute as c_int) };
+        unsafe { (api().libvlc_audio_set_mute)(self.mp, mute as c_int) };
     }
 
     pub fn set_rate(&self, rate: f32) {
-        unsafe { libvlc_media_player_set_rate(self.mp, rate) };
+        unsafe { (api().libvlc_media_player_set_rate)(self.mp, rate) };
     }
 
     pub fn audio_tracks(&self) -> Vec<(i32, String)> {
-        let list = unsafe { libvlc_audio_get_track_description(self.mp) };
+        let list = unsafe { (api().libvlc_audio_get_track_description)(self.mp) };
         collect_tracks(list)
     }
 
     pub fn subtitle_tracks(&self) -> Vec<(i32, String)> {
-        let list = unsafe { libvlc_video_get_spu_description(self.mp) };
+        let list = unsafe { (api().libvlc_video_get_spu_description)(self.mp) };
         collect_tracks(list)
     }
 
     pub fn set_audio_track(&self, id: i32) {
-        unsafe { libvlc_audio_set_track(self.mp, id) };
+        unsafe { (api().libvlc_audio_set_track)(self.mp, id) };
     }
 
     pub fn set_subtitle(&self, id: i32) {
-        unsafe { libvlc_video_set_spu(self.mp, id) };
+        unsafe { (api().libvlc_video_set_spu)(self.mp, id) };
     }
 
     pub fn frame_count(&self) -> u64 {
@@ -291,7 +395,7 @@ fn collect_tracks(list: *mut TrackDescription) -> Vec<(i32, String)> {
         cur = t.next;
     }
     if !list.is_null() {
-        unsafe { libvlc_track_description_list_release(list) };
+        unsafe { (api().libvlc_track_description_list_release)(list) };
     }
     out
 }
@@ -300,8 +404,8 @@ impl Drop for Player {
     fn drop(&mut self) {
         unsafe {
             ACTIVE_SLOT.store(ptr::null_mut(), Ordering::SeqCst);
-            libvlc_media_player_stop(self.mp);
-            libvlc_media_player_release(self.mp);
+            (api().libvlc_media_player_stop)(self.mp);
+            (api().libvlc_media_player_release)(self.mp);
             drop(Box::from_raw(self.raw_slot));
         }
     }
