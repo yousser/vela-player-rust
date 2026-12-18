@@ -11,21 +11,33 @@ Vela Player author (Stan Otermans) or Juxtopposed. "VLC" is a trademark of Video
 
 ## Status (v0.1.0, early)
 
-Work in progress. The first release is a skeleton: the window opens, libVLC starts,
-and the CI builds and packages the app. The features below are not done yet.
+First playable build. Built and self-tested only on a GitHub Actions Windows runner,
+not on a real Windows PC.
 
-Unimplemented or in progress:
+Working on the CI runner:
 
-- Pixel-faithful replica of the original screens (library, player, onboarding,
-  settings, menus, audio and video panels)
-- Library folder scanning and grid of items
-- Opening files and drag and drop
-- Video and audio playback controls, seek bar, volume, mute, speed, track menus, queue
-- Settings persistence
-- Arabic interface (TODO; the interface is English only for now)
-- Screenshot comparison against the original design
+- The app builds, packages with libVLC, and starts libVLC.
+- A self-test plays a generated clip through libVLC into the video frame.
+- The replica screens render at 1440x900 and are compared with the original screenshots
+  (see the comparison images in the CI artifacts).
+- Basic layout: title bar, icon rail, side panel, library grid, player stage,
+  bottom controls, settings, onboarding, equalizer and about screens.
+
+Measured against the original screenshots (lower difference is better, higher SSIM is better):
+library, player, onboarding, settings, equalizer and light theme are all rendered at the same
+size; the player and light theme differ most. Full numbers are in the CI artifact `fidelity.json`.
+
+Not done yet or partial:
+
+- Pixel-faithful match: text, spacing and some panels still differ from the original.
+- Library folder scanning is partial (demo items are shown; real folder scanning is not finished).
+- Opening files by drag and drop is not finished.
+- Player quick settings panel (video, audio, subtitles) is not built.
+- Settings persistence is partial.
+- Fullscreen behaviour and the custom title-bar drag are not verified.
+- Arabic interface (TODO; the interface is English only for now).
 - Everything in the original feature list that is not listed here (DVD, MIDI,
-  online sources, extensions, TV channels, and so on) is out of scope
+  online sources, extensions, TV channels, and so on) is out of scope.
 
 ## Build (Windows)
 
