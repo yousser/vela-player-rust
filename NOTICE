@@ -1,0 +1,19 @@
+Vela Player (Rust) - third-party notices
+
+Design
+  The user interface design is by Juxtopposed, from the Figma community file
+  "VLC Redesign". It is used here with attribution. This project is a fan
+  implementation and is not affiliated with VideoLAN, the original Vela Player
+  author or Juxtopposed.
+
+Original Vela Player
+  Code (c) Stan Otermans, MIT License. Source: https://github.com/stanotermans/vlcmediaplayerv2
+
+Playback engine
+  libVLC (VideoLAN) is distributed in this package under the GNU Lesser General
+  Public License version 2.1 or later. The VLC files are the official win64
+  portable build from https://get.videolan.org/vlc/ (see COPYING.txt).
+  "VLC" is a trademark of VideoLAN.
+
+UI toolkit
+  Slint, used under the Royalty-free License (see the About screen).

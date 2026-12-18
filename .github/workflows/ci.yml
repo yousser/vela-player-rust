@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  VLC_VERSION: "3.0.21"
+  VLC_URL: "https://get.videolan.org/vlc/3.0.21/win64/vlc-3.0.21-win64.zip"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc && rustup default stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Download official VLC win64 portable build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\vlc" | Out-Null
+          Invoke-WebRequest -Uri "$env:VLC_URL" -OutFile "$env:RUNNER_TEMP\vlc.zip" -UseBasicParsing
+          Expand-Archive -Path "$env:RUNNER_TEMP\vlc.zip" -DestinationPath "$env:RUNNER_TEMP\vlc" -Force
+          $root = Get-ChildItem "$env:RUNNER_TEMP\vlc" -Directory | Select-Object -First 1
+          Write-Output "VLC_DIR=$($root.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Output "Found VLC at $($root.FullName)"
+          Get-ChildItem "$($root.FullName)" -Filter "libvlc*.dll" | ForEach-Object { Write-Output $_.Name }
+
+      - name: Build release
+        shell: pwsh
+        run: cargo build --release
+
+      - name: Package Vela-Player-win64.zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $out = "dist\Vela-Player-win64"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item "target\release\vela-player.exe" $out
+          Copy-Item "$env:VLC_DIR\libvlc.dll" $out
+          Copy-Item "$env:VLC_DIR\libvlccore.dll" $out
+          Copy-Item "$env:VLC_DIR\plugins" "$out\plugins" -Recurse
+          Copy-Item "LICENSE" $out
+          Copy-Item "NOTICE" $out
+          Copy-Item "README.md" $out
+          Copy-Item "$env:VLC_DIR\COPYING.txt" "$out\libvlc-COPYING.txt" -ErrorAction SilentlyContinue
+          Compress-Archive -Path $out -DestinationPath "dist\Vela-Player-win64.zip" -Force
+          $mb = [math]::Round((Get-Item "dist\Vela-Player-win64.zip").Length / 1MB, 1)
+          Write-Output "Package size: $mb MB"
+
+      - name: Self-test (libVLC init)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Copy-Item "dist\Vela-Player-win64\*" "target\release\" -Recurse -Force
+          & "target\release\vela-player.exe" --selftest
+          if ($LASTEXITCODE -ne 0) { throw "selftest failed: $LASTEXITCODE" }
+
+      - name: Make test clip with ffmpeg
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m pip install --quiet imageio-ffmpeg
+          $ff = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
+          & $ff -y -loglevel error -f lavfi -i "testsrc=size=640x360:rate=25" -f lavfi -i "sine=frequency=440:sample_rate=44100" -t 4 -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest "$env:RUNNER_TEMP\clip.mp4"
+          Copy-Item "$env:RUNNER_TEMP\clip.mp4" "dist\clip.mp4"
+
+      - name: Self-test (play a clip)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          & "target\release\vela-player.exe" --selftest "dist\clip.mp4"
+          if ($LASTEXITCODE -ne 0) { throw "play selftest failed: $LASTEXITCODE" }
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vela-Player-win64
+          path: dist/Vela-Player-win64.zip
+          if-no-files-found: error
+
+      - name: Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Vela-Player-win64.zip
+          body: |
+            Fan rewrite of Vela Player in Rust (Slint UI, libVLC engine). Built on GitHub Actions only, tested on the CI machine, not on a real Windows PC yet.
+            Design by Juxtopposed. Not affiliated with VideoLAN, the original author or Juxtopposed.
