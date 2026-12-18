@@ -16,7 +16,7 @@ Vela Player author (Stan Otermans) or Juxtopposed. "VLC" is a trademark of Video
   extract it to a folder, and run `vela-player.exe`. The Visual C++ runtime is built in,
   and the libVLC files are in the same folder.
 
-## Status (v0.1.1, early)
+## Status (v0.2.1, early)
 
 First playable build. Built and self-tested only on a GitHub Actions Windows runner,
 not on a real Windows PC.
@@ -34,7 +34,10 @@ Working on the CI runner:
 - Basic layout: title bar, icon rail, side panel, library grid, player stage,
   bottom controls, settings, onboarding, equalizer and about screens.
 
-Measured against the original screenshots (lower difference is better, higher SSIM is better):
+Measured against the original screenshots (lower difference is better, higher SSIM is better).
+v0.2.1 numbers from the CI run: library SSIM 0.897, player 0.544 (0.864 outside the video area),
+settings 0.690 (mean difference 12.0 to 8.1), light theme 0.773. v0.2.0 is superseded by v0.2.1.
+Previous text:
 library, player, onboarding, settings, equalizer and light theme are all rendered at the same
 size; the player and light theme differ most. Full numbers are in the CI artifact `fidelity.json`.
 
