@@ -31,7 +31,15 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\vlc" | Out-Null
-          Invoke-WebRequest -Uri "$env:VLC_URL" -OutFile "$env:RUNNER_TEMP\vlc.zip" -UseBasicParsing
+          $urls = @("$env:VLC_URL", "https://mirror.freedif.org/videolan/vlc/3.0.21/win64/vlc-3.0.21-win64.zip")
+          $ok = $false
+          foreach ($u in $urls) {
+            Write-Output "Trying the official VLC 3.0.21 win64 build from get.videolan.org (or its mirror)"
+            & curl.exe -L --fail --retry 3 --silent --show-error -o "$env:RUNNER_TEMP\vlc.zip" "$u"
+            if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+            Write-Output "download attempt failed with code $LASTEXITCODE"
+          }
+          if (-not $ok) { throw "VLC download failed" }
           Expand-Archive -Path "$env:RUNNER_TEMP\vlc.zip" -DestinationPath "$env:RUNNER_TEMP\vlc" -Force
           $root = Get-ChildItem "$env:RUNNER_TEMP\vlc" -Directory | Select-Object -First 1
           Write-Output "VLC_DIR=$($root.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
