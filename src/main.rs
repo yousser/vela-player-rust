@@ -1,5 +1,8 @@
 //! Vela Player (Rust): a fan rewrite of the Vela Player media player.
 //! Design by Juxtopposed. Playback uses libVLC, the interface uses Slint.
+// Release builds are Windows GUI programs: double-clicking vela-player.exe
+// opens no console window. Debug builds keep the console for developers.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
 mod library;
@@ -453,8 +456,77 @@ fn screenshot(out: &str, screen: &str) -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
+/// Windows console access for the command-line checks, which print their results.
+/// A GUI-subsystem exe has no console of its own, so it attaches to the parent
+/// shell's console. Text still reaches a redirected stdout or stderr (a file or
+/// a pipe), which is kept as is.
+#[cfg(windows)]
+mod console {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    const STD_OUTPUT_HANDLE: u32 = (-11i32) as u32;
+    const STD_ERROR_HANDLE: u32 = (-12i32) as u32;
+    const GENERIC_READ_WRITE: u32 = 0xC000_0000;
+    const FILE_SHARE_READ_WRITE: u32 = 0x0000_0003;
+    const OPEN_EXISTING: u32 = 3;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn AttachConsole(process_id: u32) -> i32;
+        fn GetStdHandle(std_handle: u32) -> *mut c_void;
+        fn SetStdHandle(std_handle: u32, handle: *mut c_void) -> i32;
+        fn CreateFileW(
+            name: *const u16,
+            access: u32,
+            share: u32,
+            security: *mut c_void,
+            disposition: u32,
+            flags: u32,
+            template: *mut c_void,
+        ) -> *mut c_void;
+    }
+
+    fn is_missing(h: *mut c_void) -> bool {
+        h.is_null() || h as isize == -1
+    }
+
+    /// Attach to the parent's console. If stdout or stderr has no handle of its
+    /// own, point it at the console. Does nothing when there is no parent console.
+    pub fn attach_to_parent() {
+        // SAFETY: plain Win32 calls with valid arguments; the UTF-16 name is NUL-terminated.
+        unsafe {
+            if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
+                return;
+            }
+            let conout: Vec<u16> = "CONOUT$\0".encode_utf16().collect();
+            for id in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+                if is_missing(GetStdHandle(id)) {
+                    let h = CreateFileW(
+                        conout.as_ptr(),
+                        GENERIC_READ_WRITE,
+                        FILE_SHARE_READ_WRITE,
+                        ptr::null_mut(),
+                        OPEN_EXISTING,
+                        0,
+                        ptr::null_mut(),
+                    );
+                    if !is_missing(h) {
+                        SetStdHandle(id, h);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
+    if matches!(args.get(1).map(String::as_str), Some("--selftest") | Some("--screenshot")) {
+        #[cfg(windows)]
+        console::attach_to_parent();
+    }
     if args.get(1).map(String::as_str) == Some("--selftest") {
         std::process::exit(selftest(args.get(2).map(String::as_str)));
     }
