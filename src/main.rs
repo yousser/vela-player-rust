@@ -66,14 +66,11 @@ struct App {
     demo: bool,
 }
 
+/// Clock text in hours:minutes:seconds, always two digits per field.
 fn fmt_time(ms: i64) -> String {
-    let s = (ms.max(0) / 1000) as i64;
+    let s = ms.max(0) / 1000;
     let (h, m, sec) = (s / 3600, (s % 3600) / 60, s % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{sec:02}")
-    } else {
-        format!("{m}:{sec:02}")
-    }
+    format!("{h:02}:{m:02}:{sec:02}")
 }
 
 /// Card positions relative to the content area (1138 px wide, grid starts at 30,74).
@@ -83,30 +80,48 @@ fn card_pos(i: usize) -> (f32, f32) {
     (30.0 + col * 219.0, 74.0 + row * 162.0)
 }
 
-fn demo_titles() -> Vec<&'static str> {
-    vec![
-        "Nebula S01E01",
-        "Nebula S01E02",
-        "Nebula S01E03",
-        "Nebula S01E04",
-        "Nebula S01E05",
-        "Nebula S01E06",
-        "Aurora",
-        "Fractal Dreams",
-        "Game of Life",
-    ]
-}
+/// One row for the library grid and side list: (file name, folder, badge text).
+type Row = (String, String, String);
 
-fn set_items(ui: &MainWindow, titles: &[(String, String)]) {
-    let items: Vec<LibItem> = titles
+fn demo_rows() -> Vec<Row> {
+    let names = [
+        "Nebula_S01E01.mp4",
+        "Nebula_S01E02.mp4",
+        "Nebula_S01E03.mp4",
+        "Nebula_S01E04.mp4",
+        "Nebula_S01E05.mp4",
+        "Nebula_S01E06.mp4",
+        "Aurora.mp4",
+        "Fractal_Dreams.mkv",
+        "Game_of_Life.mp4",
+    ];
+    names
         .iter()
         .enumerate()
-        .map(|(i, (title, folder))| {
+        .map(|(i, n)| {
+            let dur = if i < 6 { "0:08".to_string() } else { String::new() };
+            (n.to_string(), "Series".to_string(), dur)
+        })
+        .collect()
+}
+
+/// Side list used by the player screenshot: the three current titles.
+fn player_rows() -> Vec<Row> {
+    demo_rows().into_iter().skip(6).collect()
+}
+
+fn set_items(ui: &MainWindow, rows: &[Row]) {
+    let items: Vec<LibItem> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, (title, folder, dur))| {
             let (x, y) = card_pos(i);
             LibItem {
                 title: SharedString::from(title.as_str()),
                 folder: SharedString::from(folder.as_str()),
                 thumb: (i % 4) as i32,
+                kind: 1,
+                dur: SharedString::from(dur.as_str()),
                 x,
                 y,
             }
@@ -115,17 +130,22 @@ fn set_items(ui: &MainWindow, titles: &[(String, String)]) {
     ui.set_items(ModelRc::new(VecModel::from(items)));
 }
 
-fn demo_items() -> Vec<(String, String)> {
-    demo_titles().into_iter().map(|t| (t.to_string(), "Demo".to_string())).collect()
+/// Breadcrumb, count and search-bar text for the library toolbar.
+fn set_library_meta(ui: &MainWindow, crumbs: &[&str], count: usize) {
+    let parts: Vec<SharedString> = crumbs.iter().map(|c| SharedString::from(*c)).collect();
+    ui.set_crumbs(ModelRc::new(VecModel::from(parts)));
+    ui.set_crumb(SharedString::from(crumbs.last().copied().unwrap_or("Library")));
+    let label = if count == 1 { "1 file".to_string() } else { format!("{count} files") };
+    ui.set_count_text(SharedString::from(label.as_str()));
 }
 
-fn library_items(folders: &[String]) -> (Vec<PathBuf>, Vec<(String, String)>) {
+fn library_rows(folders: &[String]) -> (Vec<PathBuf>, Vec<Row>) {
     let paths = library::scan(folders);
-    let items = paths
+    let rows = paths
         .iter()
-        .map(|p| (library::title_of(p), library::folder_of(p)))
+        .map(|p| (library::title_of(p), library::folder_of(p), String::new()))
         .collect();
-    (paths, items)
+    (paths, rows)
 }
 
 fn play_index(ui: &MainWindow, app: &Rc<RefCell<App>>, idx: usize) {
@@ -164,6 +184,7 @@ fn play_index(ui: &MainWindow, app: &Rc<RefCell<App>>, idx: usize) {
     match result {
         Some(Ok(())) => {
             ui.set_now_title(SharedString::from(library::title_of(&path).as_str()));
+            ui.set_current(idx as i32);
             ui.set_view(1);
             ui.set_status(SharedString::default());
         }
@@ -187,7 +208,8 @@ fn tick(ui: &MainWindow, app: &Rc<RefCell<App>>) {
         };
         let t = p.time_ms();
         let len = p.length_ms();
-        ui.set_time_text(SharedString::from(format!("{} / {}", fmt_time(t), fmt_time(len)).as_str()));
+        ui.set_time_text(SharedString::from(fmt_time(t).as_str()));
+        ui.set_len_text(SharedString::from(fmt_time(len).as_str()));
         ui.set_progress(if len > 0 { (t as f32 / len as f32).clamp(0.0, 1.0) } else { 0.0 });
         ui.set_playing(p.is_playing());
         if p.state() == vlc::STATE_ENDED {
@@ -321,6 +343,12 @@ fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
         if picked.is_empty() {
             return;
         }
+        let rows: Vec<Row> = picked
+            .iter()
+            .map(|p| (library::title_of(p), library::folder_of(p), String::new()))
+            .collect();
+        set_items(&ui, &rows);
+        set_library_meta(&ui, &["Library"], rows.len());
         {
             let mut st = a.borrow_mut();
             st.queue = picked;
@@ -356,16 +384,26 @@ fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
 /// Renders one screen to a PNG for the fidelity comparison.
 fn screenshot(out: &str, screen: &str) -> Result<(), Box<dyn std::error::Error>> {
     let ui = MainWindow::new()?;
-    let items = demo_items();
-    set_items(&ui, &items);
+    if screen == "player" {
+        set_items(&ui, &player_rows());
+        set_library_meta(&ui, &["Series"], 3);
+        ui.set_view(1);
+        ui.set_now_title(SharedString::from("Aurora.mp4"));
+        ui.set_current(0);
+        ui.set_quick_open(true);
+        ui.set_qtab(1);
+        ui.set_progress(0.284);
+        ui.set_volume(80.0);
+        ui.set_time_text(SharedString::from("00:00:03"));
+        ui.set_len_text(SharedString::from("00:00:12"));
+    } else {
+        set_items(&ui, &demo_rows());
+        set_library_meta(&ui, &["Library", "Series"], 9);
+    }
     match screen {
         "library" => {}
         "light" => ui.global::<Pal>().set_light(true),
-        "player" => {
-            ui.set_view(1);
-            ui.set_now_title(SharedString::from("Aurora"));
-            ui.set_time_text(SharedString::from("0:00 / 0:00"));
-        }
+        "player" => {}
         "onboarding" => ui.set_overlay(1),
         "onboarding-theme" => {
             ui.set_overlay(1);
@@ -436,13 +474,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_status(SharedString::default());
     ui.set_volume(cfg.volume as f32);
 
-    let (queue, titles) = if demo {
-        (Vec::new(), demo_items())
+    let (queue, rows) = if demo {
+        (Vec::new(), demo_rows())
     } else {
-        let (paths, items) = library_items(&cfg.library_folders);
-        (paths, items)
+        library_rows(&cfg.library_folders)
     };
-    set_items(&ui, &titles);
+    set_items(&ui, &rows);
+    let crumb_name = cfg.library_folders.last().and_then(|f| Path::new(f).file_name()).map(|n| n.to_string_lossy().into_owned());
+    let crumb_label = if demo { "Series".to_string() } else { crumb_name.unwrap_or_else(|| "Library".to_string()) };
+    set_library_meta(&ui, &["Library", crumb_label.as_str()], queue.len().max(rows.len()));
 
     let app = Rc::new(RefCell::new(App {
         player: None,

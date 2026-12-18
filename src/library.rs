@@ -65,8 +65,9 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The full file name with extension, as shown on library cards.
 pub fn title_of(path: &Path) -> String {
-    path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+    path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 pub fn folder_of(path: &Path) -> String {
@@ -97,6 +98,6 @@ mod tests {
         let found = scan(&[dir.to_string_lossy().into_owned()]);
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(found.len(), 2);
-        assert_eq!(title_of(&found[0]), "a");
+        assert_eq!(title_of(&found[0]), "a.mp4");
     }
 }
