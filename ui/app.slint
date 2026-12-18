@@ -1,13 +1,361 @@
-// Placeholder window. The full replica UI replaces this file.
+// Vela Player replica UI. Coordinates follow the 1440x900 original screenshots.
+// Design by Juxtopposed (Figma "VLC Redesign"). Fan implementation, not affiliated.
+import { AboutSlint } from "std-widgets.slint";
+
+export struct LibItem {
+    title: string,
+    folder: string,
+    thumb: int,
+    x: length,
+    y: length,
+}
+
+export struct RailCmd {
+    cmd: string,
+    view: int,
+}
+
+export global Pal {
+    in-out property <bool> light: false;
+    out property <color> bg: root.light ? #ebebeb : #141414;
+    out property <color> bg2: root.light ? #f4f4f4 : #0f0f0f;
+    out property <color> panel: root.light ? #fafafa : #1e1e1e;
+    out property <color> panel2: root.light ? #e7e7e7 : #262626;
+    out property <color> line: root.light ? #d8d8d8 : #2a2a2a;
+    out property <color> text: root.light ? #1b1b1b : #e6e6e6;
+    out property <color> text2: root.light ? #333333 : #cfcfcf;
+    out property <color> muted: root.light ? #666666 : #8a8a8a;
+    out property <color> dim: root.light ? #999999 : #5d5d5d;
+    out property <color> stage: root.light ? #d0d0d0 : #2a2928;
+    out property <color> track: root.light ? #d9d9d9 : #0a0a0a;
+    out property <color> accent: #f28c1b;
+    out property <color> vol1: #9cc12b;
+    out property <color> vol2: #c9d93a;
+}
+
+component Icon inherits Path {
+    viewbox-width: 24;
+    viewbox-height: 24;
+    width: 24px;
+    height: 24px;
+    fill: transparent;
+    stroke: Pal.text2;
+    stroke-width: 2px;
+}
+
+component IconBtn inherits Rectangle {
+    in property <string> cmd;
+    in property <bool> on: false;
+    in property <bool> filled: false;
+    callback clicked();
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
+    background: ta.has-hover ? Pal.panel2 : transparent;
+    Icon {
+        x: 4px;
+        y: 4px;
+        commands: root.cmd;
+        stroke: root.on ? Pal.accent : Pal.text2;
+        fill: root.filled ? (root.on ? Pal.accent : Pal.text2) : transparent;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component Btn inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    callback clicked();
+    height: 34px;
+    min-width: 96px;
+    border-radius: 6px;
+    background: root.primary ? Pal.accent : Pal.panel2;
+    Text {
+        text: root.label;
+        color: root.primary ? #141414 : Pal.text;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component Seek inherits Rectangle {
+    in property <float> value: 0;
+    callback changed(float);
+    height: 6px;
+    border-radius: 3px;
+    background: Pal.track;
+    Rectangle {
+        x: 0;
+        width: parent.width * root.value;
+        height: parent.height;
+        border-radius: 3px;
+        background: @linear-gradient(90deg, Pal.vol1 0%, Pal.vol2 100%);
+    }
+    TouchArea {
+        clicked => { }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.changed(self.mouse-x / root.width);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.changed(max(0, min(1, self.mouse-x / root.width)));
+            }
+        }
+    }
+}
+
 export component MainWindow inherits Window {
     title: "Vela Player";
-    preferred-width: 1440px;
-    preferred-height: 900px;
-    background: #141414;
+    width: 1440px;
+    height: 900px;
+    no-frame: true;
+    background: Pal.bg;
 
-    Text {
-        text: "Vela Player";
-        color: #e6e6e6;
-        font-size: 20px;
+    // Data and state, set from Rust
+    in-out property <int> view: 0;                 // 0 library, 1 player
+    in-out property <int> overlay: 0;              // 0 none, 1 onboarding, 2 settings
+    in-out property <int> onboard-step: 0;
+    in-out property <int> settings-page: 0;        // 0 general, 1 video, 2 audio, 3 subtitles, 4 equalizer, 5 about
+    in-out property <[LibItem]> items: [];
+    in-out property <[float]> eq: [5.0, 8.0, 4.8, -5.6, -8.0, -3.2, 4.0, 8.8, 11.2, 11.2, 11.2];
+    in-out property <image> video-frame;
+    in-out property <bool> has-video: false;
+    in-out property <bool> playing: false;
+    in-out property <bool> muted: false;
+    in-out property <bool> fullscreen: false;
+    in-out property <float> progress: 0;
+    in-out property <float> volume: 80;
+    in-out property <string> now-title: "";
+    in-out property <string> time-text: "0:00 / 0:00";
+    in-out property <string> speed-text: "1x";
+    in-out property <string> status: "";
+    in-out property <string> search-text: "";
+
+    callback open-item(int);
+    callback toggle-play();
+    callback seek(float);
+    callback set-volume(float);
+    callback toggle-mute();
+    callback toggle-fullscreen();
+    callback next-track();
+    callback prev-track();
+    callback cycle-speed();
+    callback open-files();
+    callback finish-onboarding(bool);
+    callback close-app();
+    callback rail(int);
+
+    property <length> rail-w: 52px;
+    property <length> side-w: 250px;
+    property <length> bar-h: 52px;
+    property <length> top-h: 36px;
+
+    // Title bar (36px)
+    Rectangle {
+        x: 0; y: 0; width: root.width; height: root.top-h;
+        background: Pal.bg;
+        Text {
+            x: 60px; text: "Vela Player"; color: Pal.muted; font-size: 13px;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            x: root.width - 40px; y: 0; width: 40px; height: root.top-h;
+            background: close-ta.has-hover ? #c42b1c : transparent;
+            Text { text: "x"; color: Pal.text2; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
+            close-ta := TouchArea { clicked => { root.close-app(); } }
+        }
+    }
+
+    // Icon rail (52px)
+    Rectangle {
+        x: 0; y: root.top-h; width: root.rail-w; height: root.height - root.top-h - root.bar-h;
+        background: Pal.bg;
+        Rectangle { x: 51px; width: 1px; height: parent.height; background: Pal.line; }
+        IconBtn { x: 10px; y: 19px; cmd: "M4 4 L10 4 L10 10 L4 10 Z M14 4 L20 4 L20 10 L14 10 Z M4 14 L10 14 L10 20 L4 20 Z M14 14 L20 14 L20 20 L14 20 Z"; on: root.view == 0 && root.overlay == 0; clicked => { root.view = 0; root.rail(0); } }
+        IconBtn { x: 10px; y: 61px; cmd: "M7 5 L19 12 L7 19 Z"; filled: true; on: root.view == 1 && root.overlay == 0; clicked => { root.view = 1; root.rail(1); } }
+        IconBtn { x: 10px; y: 103px; cmd: "M4 6 L16 6 M4 12 L16 12 M4 18 L11 18 M17 14 L17 20"; clicked => { root.rail(2); } }
+        IconBtn { x: 10px; y: 145px; cmd: "M4 7 L20 7 M4 12 L20 12 M4 17 L20 17"; on: root.overlay == 2; clicked => { root.overlay = 2; root.rail(3); } }
+        IconBtn { x: 10px; y: 187px; cmd: "M12 4 L12 6 M12 10 L12 20"; on: root.overlay == 2 && root.settings-page == 5; clicked => { root.overlay = 2; root.settings-page = 5; root.rail(4); } }
+    }
+
+    // Side panel (250px)
+    if root.view == 0 && root.overlay == 0: Rectangle {
+        x: root.rail-w; y: root.top-h; width: root.side-w; height: root.height - root.top-h - root.bar-h;
+        background: Pal.bg2;
+        for label[i] in ["Home", "Videos", "Music", "Network", "Playlists", "Recent", "Add item"]: Text {
+            x: 22px; y: 24px + i * 36px; width: 200px; height: 36px;
+            text: label; color: i == 0 ? Pal.text : Pal.muted; font-size: 13px;
+            vertical-alignment: center;
+        }
+    }
+
+    // Content area
+    Rectangle {
+        x: root.rail-w + root.side-w; y: root.top-h;
+        width: root.width - root.rail-w - root.side-w;
+        height: root.height - root.top-h - root.bar-h;
+        background: root.view == 1 ? Pal.stage : Pal.panel;
+        clip: true;
+
+        // Library toolbar
+        if root.view == 0: Rectangle {
+            x: 0; y: 0; width: parent.width; height: 56px;
+            Rectangle { x: 0; y: 55px; width: parent.width; height: 1px; background: Pal.panel2; }
+            Text { x: 30px; text: "Library"; color: Pal.text; font-size: 16px; vertical-alignment: center; height: 56px; }
+            Rectangle {
+                x: parent.width - 296px; y: 12px; width: 230px; height: 32px; border-radius: 6px; background: Pal.panel2;
+                Text { x: 12px; text: root.search-text == "" ? "Search" : root.search-text; color: Pal.muted; font-size: 13px; vertical-alignment: center; }
+            }
+        }
+
+        // Library grid (card positions come from Rust, relative to this area)
+        for item[i] in root.items: Rectangle {
+            x: item.x;
+            y: item.y;
+            width: 202px; height: 114px; border-radius: 6px; clip: true;
+            visible: root.view == 0;
+            background: item.thumb == 0 ? @linear-gradient(135deg, #3a2a1a 0%, #f28c1b 100%)
+                : item.thumb == 1 ? @linear-gradient(135deg, #14233a 0%, #2b6fb3 100%)
+                : item.thumb == 2 ? @linear-gradient(135deg, #1f2a12 0%, #9cc12b 100%)
+                : @linear-gradient(135deg, #2a1230 0%, #8b3fa8 100%);
+            TouchArea { clicked => { root.open-item(i); } }
+            Text {
+                x: 0; y: 131px; width: 202px; text: item.title; color: Pal.text2; font-size: 13px;
+                overflow: elide;
+            }
+        }
+
+        // Player video area, 16:9 fit
+        if root.view == 1: Image {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            source: root.video-frame;
+            image-fit: contain;
+            visible: root.has-video;
+        }
+        if root.view == 1 && !root.has-video: Text {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            text: root.now-title == "" ? "Open a file to start" : root.now-title;
+            color: Pal.muted; font-size: 15px; horizontal-alignment: center; vertical-alignment: center;
+        }
+    }
+
+    // Bottom control bar (52px)
+    Rectangle {
+        x: 0; y: root.height - root.bar-h; width: root.width; height: root.bar-h;
+        background: Pal.bg;
+        Rectangle { x: 0; y: 0; width: parent.width; height: 1px; background: Pal.line; }
+        IconBtn { x: 24px; y: 10px; cmd: "M6 5 L6 19 M18 5 L9 12 L18 19 Z"; clicked => { root.prev-track(); } }
+        IconBtn { x: 62px; y: 10px; cmd: "M7 5 L19 12 L7 19 Z"; filled: true; on: root.playing; clicked => { root.toggle-play(); } }
+        IconBtn { x: 100px; y: 10px; cmd: "M18 5 L18 19 M6 5 L15 12 L6 19 Z"; clicked => { root.next-track(); } }
+        Text {
+            x: 142px; width: 120px; height: parent.height; text: root.time-text; color: Pal.text2; font-size: 12px;
+            vertical-alignment: center;
+        }
+        Seek {
+            x: 280px; y: 23px; width: parent.width - 560px;
+            value: root.progress;
+            changed(v) => { root.seek(v); }
+        }
+        Text {
+            x: parent.width - 270px; width: 56px; height: parent.height; text: root.speed-text; color: Pal.muted; font-size: 12px;
+            vertical-alignment: center;
+            TouchArea { clicked => { root.cycle-speed(); } }
+        }
+        IconBtn { x: parent.width - 200px; y: 10px; cmd: "M11 5 L6 9 L3 9 L3 15 L6 15 L11 19 Z M15 9 Q17 12 15 15 M18 6 Q22 12 18 18"; on: root.muted; clicked => { root.toggle-mute(); } }
+        Seek {
+            x: parent.width - 160px; y: 23px; width: 100px;
+            value: root.volume / 100;
+            changed(v) => { root.set-volume(v * 100); }
+        }
+        IconBtn { x: parent.width - 52px; y: 10px; cmd: "M4 9 L4 4 L9 4 M15 4 L20 4 L20 9 M20 15 L20 20 L15 20 M9 20 L4 20 L4 15"; on: root.fullscreen; clicked => { root.toggle-fullscreen(); } }
+    }
+
+    // Settings overlay
+    if root.overlay == 2: Rectangle {
+        x: 0; y: 0; width: root.width; height: root.height;
+        background: #99000000;
+        TouchArea { }
+        Rectangle {
+            x: 230px; y: 70px; width: 980px; height: 760px; border-radius: 6px; background: Pal.panel; clip: true;
+            Rectangle {
+                x: 0; y: 0; width: 231px; height: parent.height; background: Pal.bg2;
+                for name[i] in ["General", "Video", "Audio", "Subtitles", "Equalizer", "About"]: Rectangle {
+                    x: 0; y: 20px + i * 40px; width: parent.width; height: 40px;
+                    background: root.settings-page == i ? Pal.panel2 : transparent;
+                    Text { x: 22px; text: name; color: root.settings-page == i ? Pal.accent : Pal.text2; font-size: 13px; vertical-alignment: center; }
+                    TouchArea { clicked => { root.settings-page = i; } }
+                }
+            }
+            Text { x: 260px; y: 24px; text: root.settings-page == 0 ? "General" : root.settings-page == 4 ? "Equalizer" : root.settings-page == 5 ? "About" : "Not built yet"; color: Pal.text; font-size: 18px; }
+            if root.settings-page == 0: Rectangle {
+                x: 260px; y: 80px; width: 680px; height: 300px;
+                Text { x: 0; y: 0; text: "Theme"; color: Pal.text2; font-size: 13px; }
+                Btn { x: 0; y: 30px; label: "Dark"; primary: !Pal.light; clicked => { Pal.light = false; } }
+                Btn { x: 110px; y: 30px; label: "Light"; primary: Pal.light; clicked => { Pal.light = true; } }
+            }
+            if root.settings-page == 4: Rectangle {
+                x: 260px; y: 80px; width: 680px; height: 420px;
+                for v[i] in root.eq: Rectangle {
+                    x: i * 62px; y: 0; width: 50px; height: 400px;
+                    Rectangle { x: 22px; y: 0; width: 6px; height: parent.height; background: Pal.track; border-radius: 3px; }
+                    Rectangle {
+                        x: 22px; y: parent.height / 2 - (v > 0 ? v : 0) * 12px; width: 6px; height: (v > 0 ? v : -v) * 12px + 2px;
+                        background: Pal.accent; border-radius: 3px;
+                    }
+                    Text { x: 0; y: 410px; width: 50px; text: i == 0 ? "Pre" : i == 1 ? "60" : i == 2 ? "170" : i == 3 ? "310" : i == 4 ? "600" : i == 5 ? "1K" : i == 6 ? "3K" : i == 7 ? "6K" : i == 8 ? "12K" : "16K"; color: Pal.muted; font-size: 11px; horizontal-alignment: center; }
+                }
+            }
+            if root.settings-page == 5: Rectangle {
+                x: 260px; y: 80px; width: 680px; height: 600px;
+                Text {
+                    x: 0; y: 0; width: 680px;
+                    text: "Vela Player (Rust) is a fan implementation. The design is by Juxtopposed (Figma community file VLC Redesign). It is not affiliated with VideoLAN, the original Vela Player author or Juxtopposed. Code is MIT licensed. Playback uses libVLC (LGPL 2.1 or later).";
+                    color: Pal.text2; font-size: 13px; wrap: word-wrap;
+                }
+                AboutSlint { x: 0; y: 150px; width: 300px; height: 120px; }
+            }
+            Btn { x: 860px; y: 20px; width: 100px; label: "Close"; clicked => { root.overlay = 0; } }
+        }
+    }
+
+    // Onboarding overlay
+    if root.overlay == 1: Rectangle {
+        x: 0; y: 0; width: root.width; height: root.height; background: Pal.bg;
+        if root.onboard-step == 0: Text {
+            x: 0; y: 300px; width: root.width; text: "Welcome to Vela Player";
+            color: Pal.text; font-size: 28px; horizontal-alignment: center;
+        }
+        if root.onboard-step == 1: Text {
+            x: 0; y: 300px; width: root.width; text: "Pick your favourite theme and colour.";
+            color: Pal.text; font-size: 22px; horizontal-alignment: center;
+        }
+        if root.onboard-step == 1: Rectangle {
+            x: root.width / 2 - 110px; y: 389px; width: 84px; height: 84px; border-radius: 6px; background: #141414;
+            border-width: Pal.light ? 0px : 2px; border-color: Pal.accent;
+            TouchArea { clicked => { Pal.light = false; } }
+        }
+        if root.onboard-step == 1: Rectangle {
+            x: root.width / 2 + 26px; y: 389px; width: 84px; height: 84px; border-radius: 6px; background: #ebebeb;
+            border-width: Pal.light ? 2px : 0px; border-color: Pal.accent;
+            TouchArea { clicked => { Pal.light = true; } }
+        }
+        Btn {
+            x: root.width - 240px; y: root.height - 80px; label: "Back";
+            clicked => { if (root.onboard-step > 0) { root.onboard-step -= 1; } }
+        }
+        Btn {
+            x: root.width - 130px; y: root.height - 80px; label: root.onboard-step == 1 ? "Finish" : "Next"; primary: true;
+            clicked => {
+                if (root.onboard-step == 0) { root.onboard-step = 1; } else { root.finish-onboarding(Pal.light); }
+            }
+        }
     }
 }

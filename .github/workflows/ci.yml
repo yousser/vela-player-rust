@@ -92,6 +92,39 @@ jobs:
           & "target\release\vela-player.exe" --selftest "dist\clip.mp4"
           if ($LASTEXITCODE -ne 0) { throw "play selftest failed: $LASTEXITCODE" }
 
+      - name: Render replica screens (1440x900)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "dist\shots" | Out-Null
+          foreach ($s in @("library", "player", "onboarding", "onboarding-theme", "settings", "equalizer", "about", "light")) {
+            & "target\release\vela-player.exe" --screenshot "dist\shots\$s.png" $s
+            if ($LASTEXITCODE -ne 0) { throw "screenshot $s failed" }
+          }
+
+      - name: Compare with the original design screenshots
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "dist\orig" | Out-Null
+          foreach ($f in @("library", "player", "onboarding", "settings", "light")) {
+            & curl.exe -L --fail --silent --show-error -o "dist\orig\$f.png" "https://github.com/stanotermans/vlcmediaplayerv2/raw/1a974f09cb4341dbaa50259f7c3bf467b4a19c0a/docs/screenshots/$f.png"
+            if ($LASTEXITCODE -ne 0) { throw "could not fetch original $f" }
+          }
+          python -m pip install --quiet pillow numpy
+          python tools\compare.py dist\orig dist\shots dist\compare
+          if ($LASTEXITCODE -ne 0) { throw "comparison failed" }
+          Get-Content "dist\compare\fidelity.json"
+
+      - name: Upload screenshots and comparison
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-and-comparison
+          path: |
+            dist/shots/
+            dist/compare/
+          if-no-files-found: error
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
