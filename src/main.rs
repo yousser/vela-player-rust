@@ -7,7 +7,7 @@ mod vlc;
 
 slint::include_modules!();
 
-use slint::{ComponentHandle, Global, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -173,8 +173,7 @@ fn play_index(ui: &MainWindow, app: &Rc<RefCell<App>>, idx: usize) {
 }
 
 fn push_frame(ui: &MainWindow, w: u32, h: u32, rgba: &[u8]) {
-    let pixels: &[Rgba8Pixel] = unsafe { std::slice::from_raw_parts(rgba.as_ptr() as *const Rgba8Pixel, rgba.len() / 4) };
-    let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(pixels, w, h);
+    let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(rgba, w, h);
     ui.set_video_frame(Image::from_rgba8(buf));
     ui.set_has_video(true);
 }
@@ -182,7 +181,7 @@ fn push_frame(ui: &MainWindow, w: u32, h: u32, rgba: &[u8]) {
 fn tick(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     let mut ended = false;
     {
-        let mut a = app.borrow_mut();
+        let a = app.borrow_mut();
         let Some(p) = a.player.as_ref() else {
             return;
         };

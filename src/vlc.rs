@@ -114,9 +114,10 @@ unsafe extern "C" fn vmem_unlock(_opaque: *mut c_void, _picture: *mut c_void, _p
 unsafe extern "C" fn vmem_display(opaque: *mut c_void, _picture: *mut c_void) {
     let shared = &*(opaque as *const Shared);
     let mut slot = shared.lock().unwrap_or_else(|e| e.into_inner());
-    std::mem::swap(&mut slot.back, &mut slot.front);
-    slot.fresh = true;
-    slot.frames += 1;
+    let s = &mut *slot;
+    std::mem::swap(&mut s.back, &mut s.front);
+    s.fresh = true;
+    s.frames += 1;
 }
 
 pub struct Instance {
