@@ -68,20 +68,23 @@ jobs:
           $mb = [math]::Round((Get-Item "dist\Vela-Player-win64.zip").Length / 1MB, 1)
           Write-Output "Package size: $mb MB"
 
-      - name: Check the package imports only Windows system DLLs
+      - name: Check the package imports only Windows system DLLs and vela-player.exe is a GUI program
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           python -I tools\pe_check.py dist\Vela-Player-win64
-          if ($LASTEXITCODE -ne 0) { throw "import check failed: $LASTEXITCODE" }
+          if ($LASTEXITCODE -ne 0) { throw "import or subsystem check failed: $LASTEXITCODE" }
 
       - name: Self-test (libVLC init)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           Copy-Item "dist\Vela-Player-win64\*" "target\release\" -Recurse -Force
-          & "target\release\vela-player.exe" --selftest
+          # Captured on purpose: proves the console text still reaches a redirected pipe.
+          $out = & "target\release\vela-player.exe" --selftest
+          $out | ForEach-Object { Write-Output $_ }
           if ($LASTEXITCODE -ne 0) { throw "selftest failed: $LASTEXITCODE" }
+          if (-not (($out | Out-String) -match "libVLC")) { throw "selftest printed no output; the console attach did not work" }
 
       - name: Make test clip with ffmpeg
         shell: pwsh
@@ -96,8 +99,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          & "target\release\vela-player.exe" --selftest "dist\clip.mp4"
+          $out = & "target\release\vela-player.exe" --selftest "dist\clip.mp4"
+          $out | ForEach-Object { Write-Output $_ }
           if ($LASTEXITCODE -ne 0) { throw "play selftest failed: $LASTEXITCODE" }
+          if (-not (($out | Out-String) -match "played about")) { throw "play selftest printed no output" }
 
       - name: Clean run from the zip (only Windows folders on PATH)
         shell: pwsh
@@ -112,10 +117,14 @@ jobs:
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           try {
             Push-Location $env:RUNNER_TEMP
-            & $exe --selftest
+            $out = & $exe --selftest
+            $out | ForEach-Object { Write-Output $_ }
             if ($LASTEXITCODE -ne 0) { throw "clean selftest failed: $LASTEXITCODE" }
-            & $exe --selftest $clip
+            if (-not (($out | Out-String) -match "libVLC")) { throw "clean selftest printed no output" }
+            $out = & $exe --selftest $clip
+            $out | ForEach-Object { Write-Output $_ }
             if ($LASTEXITCODE -ne 0) { throw "clean play selftest failed: $LASTEXITCODE" }
+            if (-not (($out | Out-String) -match "played about")) { throw "clean play selftest printed no output" }
           } finally {
             Pop-Location
             $env:PATH = $savedPath
@@ -168,6 +177,17 @@ jobs:
           path: dist/Vela-Player-win64.zip
           if-no-files-found: error
 
+      - name: Release notes for this tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $notes = "release-notes\${{ github.ref_name }}.md"
+          if (-not (Test-Path $notes)) { $notes = "release-notes\default.md" }
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+          Copy-Item $notes "dist\release-notes.md" -Force
+          Write-Output "Release notes from $notes"
+
       - name: Release on tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -177,6 +197,4 @@ jobs:
             dist/compare/compare-library.png
             dist/compare/compare-player.png
             dist/compare/compare-settings.png
-          body: |
-            Fan rewrite of Vela Player in Rust (Slint UI, libVLC engine). Built on GitHub Actions only, tested on the CI machine, not on a real Windows PC yet.
-            Design by Juxtopposed. Not affiliated with VideoLAN, the original author or Juxtopposed.
+          body_path: dist/release-notes.md

@@ -5,7 +5,9 @@ Usage: python -I tools/pe_check.py <package_dir>
 Reads the import tables of every .exe and .dll under the folder (no code is run).
 Fails (exit 1) when:
   - an .exe or .dll imports the Visual C++ runtime (vcruntime*, msvcp*, concrt*, vcomp*), or
-  - a file imports a DLL that is neither a Windows system DLL nor shipped in the folder.
+  - a file imports a DLL that is neither a Windows system DLL nor shipped in the folder, or
+  - vela-player.exe is missing or is not a Windows GUI program (PE subsystem 2), which
+    would open a console window when started.
 Windows system DLLs are the api-ms-win-* / ext-ms-* API sets and the list below.
 """
 import os
@@ -24,11 +26,26 @@ SYSTEM_DLLS = {
     "usp10.dll", "user32.dll", "userenv.dll", "uxtheme.dll", "version.dll", "winhttp.dll",
     "wininet.dll", "winmm.dll", "winscard.dll", "wintrust.dll", "ws2_32.dll", "wsock32.dll",
 }
+WINDOWS_GUI = 2
 VC_RUNTIME = re.compile(r"^(vcruntime\d+(_\d+)?|msvcp\d+(_\w+)?|concrt\d+|vcomp\d+)\.dll$")
 
 
 def is_system(name):
     return name.startswith("api-ms-win-") or name.startswith("ext-ms-") or name in SYSTEM_DLLS
+
+
+def read_subsystem(path):
+    """Return the PE subsystem from the optional header (2 = Windows GUI, 3 = console)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:2] != b"MZ":
+        raise ValueError("not a PE file")
+    e_lfanew = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[e_lfanew:e_lfanew + 4] != b"PE\0\0":
+        raise ValueError("bad PE signature")
+    opt = e_lfanew + 24
+    # Subsystem is at offset 68 of the optional header in both PE32 and PE32+.
+    return struct.unpack_from("<H", data, opt + 68)[0]
 
 
 def read_imports(path):
@@ -97,6 +114,7 @@ def main():
                 files.append(os.path.join(dirpath, fn))
     failures = []
     unknown = {}
+    app_found = False
     for path in sorted(files):
         rel = os.path.relpath(path, root)
         try:
@@ -110,7 +128,19 @@ def main():
             elif not is_system(name) and name not in present:
                 unknown.setdefault(name, []).append(rel)
         if os.path.basename(path).lower() == "vela-player.exe":
+            app_found = True
             print("vela-player.exe imports: " + ", ".join(imports))
+            try:
+                subsystem = read_subsystem(path)
+            except ValueError as e:
+                failures.append(f"{rel}: {e}")
+                continue
+            if subsystem == WINDOWS_GUI:
+                print("vela-player.exe subsystem: 2 (WINDOWS_GUI, no console window)")
+            else:
+                failures.append(f"{rel} has PE subsystem {subsystem}; it must be 2 (WINDOWS_GUI) so no console window opens")
+    if not app_found:
+        failures.append("vela-player.exe is missing from the package")
     for name, users in sorted(unknown.items()):
         failures.append(f"{name} is not a Windows system DLL and is not in the package (used by {', '.join(users[:3])})")
     print(f"checked {len(files)} files under {root}")
