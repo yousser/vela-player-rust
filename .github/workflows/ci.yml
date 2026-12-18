@@ -124,8 +124,8 @@ jobs:
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path "dist\shots" | Out-Null
           foreach ($s in @("library", "player", "onboarding", "onboarding-theme", "settings", "equalizer", "about", "light")) {
-            & "target\release\vela-player.exe" --screenshot "dist\shots\$s.png" $s
-            if ($LASTEXITCODE -ne 0) { throw "screenshot $s failed" }
+            & tools\run_gui_exe.ps1 -Exe "target\release\vela-player.exe" -Arguments @("--screenshot", "dist\shots\$s.png", $s)
+            if (-not (Test-Path "dist\shots\$s.png")) { throw "screenshot $s was not written" }
           }
 
       - name: Compare with the original design screenshots

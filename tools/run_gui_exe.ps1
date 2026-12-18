@@ -5,11 +5,11 @@
 #
 # A GUI-subsystem exe does not get a console from PowerShell, so its output is written
 # to files with Start-Process -Wait, and the exit code comes from the process itself.
-# Fails when the exit code is not 0 or the output does not match -Expect.
+# Fails when the exit code is not 0 or, when -Expect is given, the output does not match it.
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
     [string[]]$Arguments = @(),
-    [Parameter(Mandatory = $true)][string]$Expect
+    [string]$Expect = ""
 )
 $ErrorActionPreference = "Stop"
 $Exe = (Resolve-Path $Exe).Path
@@ -25,5 +25,5 @@ if (Test-Path $errFile) { $errText = Get-Content $errFile -Raw }
 if ($text) { Write-Output $text.TrimEnd() }
 if ($errText) { Write-Output "stderr: $($errText.TrimEnd())" }
 if ($proc.ExitCode -ne 0) { throw "$(Split-Path $Exe -Leaf) $($Arguments -join ' ') exited with code $($proc.ExitCode)" }
-if (-not ($text -match $Expect)) { throw "output of $(Split-Path $Exe -Leaf) did not contain '$Expect'" }
-Write-Output "ok: output contains '$Expect'"
+if ($Expect -and -not ($text -match $Expect)) { throw "output of $(Split-Path $Exe -Leaf) did not contain '$Expect'" }
+Write-Output "ok: $(Split-Path $Exe -Leaf) $($Arguments -join ' ') finished"
