@@ -110,6 +110,10 @@ fn selftest_window(file: Option<&str>) -> i32 {
             if k >= 200 {
                 return;
             }
+            if k == 0 {
+                diag::reset_gap();
+                diag::log("stress: starting 200 window moves");
+            }
             n.set(k + 1);
             let (x, y) = if k % 2 == 0 { (120, 90) } else { (220, 140) };
             let (w, h) = if k % 4 < 2 { (1200, 700) } else { (1100, 640) };

@@ -30,6 +30,10 @@ static LAST_BEAT_MS: AtomicU64 = AtomicU64::new(0);
 static BEAT_SEEN: AtomicBool = AtomicBool::new(false);
 /// Largest gap between two UI ticks, outside window moves and resizes.
 static MAX_GAP_MS: AtomicU64 = AtomicU64::new(0);
+/// When the largest gap ended, in ms after start.
+static MAX_GAP_AT_MS: AtomicU64 = AtomicU64::new(0);
+/// Gaps longer than this are written to the log as they happen.
+const SLOW_GAP_MS: u64 = 500;
 /// True while Windows runs a move or resize loop. The UI is paused then, which is not a stall.
 static MODAL: AtomicBool = AtomicBool::new(false);
 /// How many move or resize loops have run.
@@ -141,8 +145,21 @@ pub fn heartbeat() {
     let prev = LAST_BEAT_MS.swap(now, Ordering::SeqCst);
     let seen_before = BEAT_SEEN.swap(true, Ordering::SeqCst);
     if seen_before && !MODAL.load(Ordering::SeqCst) {
-        MAX_GAP_MS.fetch_max(now.saturating_sub(prev), Ordering::SeqCst);
+        let gap = now.saturating_sub(prev);
+        if gap > SLOW_GAP_MS {
+            log(&format!("UI gap of {gap} ms, ending {now} ms after start"));
+        }
+        if gap > MAX_GAP_MS.fetch_max(gap, Ordering::SeqCst) {
+            MAX_GAP_AT_MS.store(now, Ordering::SeqCst);
+        }
     }
+}
+
+/// Starts the gap count again (used when the stress check begins, so window creation is not counted).
+pub fn reset_gap() {
+    BEAT_SEEN.store(false, Ordering::SeqCst);
+    MAX_GAP_MS.store(0, Ordering::SeqCst);
+    MAX_GAP_AT_MS.store(0, Ordering::SeqCst);
 }
 
 /// Called when a window move or resize loop starts (WM_ENTERSIZEMOVE) and when it ends.
@@ -170,8 +187,9 @@ pub fn max_gap_ms() -> u64 {
 /// Writes the largest UI gap, the number of move and resize loops and the last log lines.
 pub fn summary(reason: &str) {
     log(&format!(
-        "{reason}: max UI gap {} ms outside window moves and resizes, {} move or resize loops",
+        "{reason}: max UI gap {} ms (ending {} ms after start) outside window moves and resizes, {} move or resize loops",
         max_gap_ms(),
+        MAX_GAP_AT_MS.load(Ordering::SeqCst),
         MODAL_LOOPS.load(Ordering::SeqCst)
     ));
     dump_recent(reason);
