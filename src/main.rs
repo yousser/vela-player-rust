@@ -188,7 +188,7 @@ mod at {
     pub const RAIL_RECENT: (f32, f32) = (25.0, 313.0);
     pub const PLAY: (f32, f32) = (69.0, 696.0);
     pub const SEEK: (f32, f32) = (479.0, 696.0);
-    pub const VOLUME: (f32, f32) = (912.0, 696.0);
+    pub const VOLUME: (f32, f32) = (885.0, 696.0);
     pub const MUTE: (f32, f32) = (846.0, 696.0);
     pub const QUICK: (f32, f32) = (1065.0, 696.0);
     pub const LIST: (f32, f32) = (1101.0, 696.0);
@@ -931,10 +931,18 @@ fn selftest_ui(file: Option<&str>) -> i32 {
     let app = new_app(config::load(), files, false);
     wire(&ui, &app);
     let _tick = start_timer(&ui, &app);
-    // The default window size and the rail glyph size, logged for the fidelity record.
-    let logical = ui.window().size().to_logical(ui.window().scale_factor());
-    say(format_args!("UI self-test: default window {:.0} x {:.0} logical px (design 1126 x 720)", logical.width, logical.height));
+    // The rail glyph size is logged now; the window size is read after the first layout pass.
     say(format_args!("UI self-test: rail glyph box {RAIL_GLYPH_PX:.1} px (design 18.7 px, glyph about 14 px)"));
+    let size_log = Timer::default();
+    {
+        let weak = ui.as_weak();
+        size_log.start(TimerMode::SingleShot, Duration::from_millis(300), move || {
+            if let Some(ui) = weak.upgrade() {
+                let logical = ui.window().size().to_logical(ui.window().scale_factor());
+                say(format_args!("UI self-test: default window {:.0} x {:.0} logical px (design 1126 x 720)", logical.width, logical.height));
+            }
+        });
+    }
 
     let cases = ui_cases();
     let total = cases.len();
