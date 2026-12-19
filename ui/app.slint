@@ -1,4 +1,5 @@
 import { Ico } from "icons.slint";
+import { ScrollView } from "std-widgets.slint";
 // Vela Player replica UI. Coordinates follow the 1440x900 original screenshots.
 // Design by Juxtopposed (Figma "VLC Redesign"). Fan implementation, not affiliated.
 export struct LibItem {
@@ -527,7 +528,8 @@ export component MainWindow inherits Window {
             x: item.x;
             y: item.y;
             width: 202px; height: 114px;
-            visible: root.view == 0;
+            // A card that would be cut by the content edge is hidden, not shown half-clipped
+            visible: root.view == 0 && item.x + 202px <= root.width - root.rail-w;
             Rectangle {
                 width: 202px; height: 114px; border-radius: 6px; clip: true;
                 background: #0b0b18;
@@ -801,8 +803,12 @@ export component MainWindow inherits Window {
                 Btn { x: 0; y: 30px; width: 100px; label: "Dark"; primary: !Pal.light; clicked => { Pal.light = false; root.theme-changed(false); } }
                 Btn { x: 110px; y: 30px; width: 100px; label: "Light"; primary: Pal.light; clicked => { Pal.light = true; root.theme-changed(true); } }
             }
-            if root.nav-page == 2: Rectangle {
-                x: 252px; y: 0px; width: 690px; height: 760px;
+            // Audio page scrolls when the modal is shorter than its content (window under 760 px high)
+            if root.nav-page == 2: ScrollView {
+                x: 252px; y: 0px; width: 690px; height: min(760px, root.height - 80px);
+                viewport-width: 690px; viewport-height: 760px;
+                Rectangle {
+                x: 0px; y: 0px; width: 690px; height: 760px;
                 // Effects section
                 Text { x: 0px; y: 73px; width: 300px; height: 24px; text: "Effects"; color: Pal.text; font-size: 15px; font-weight: 600; vertical-alignment: center; }
                 Text { x: 0px; y: 110px; width: 200px; height: 24px; text: "Equalizer"; color: Pal.text2; font-size: 13px; vertical-alignment: center; }
@@ -864,6 +870,7 @@ export component MainWindow inherits Window {
                 }
                 Text { x: 0px; y: 729px; width: 300px; height: 24px; text: "Stereo widening"; color: Pal.text2; font-size: 13px; vertical-alignment: center; }
                 QToggle { x: 626px; y: 729px; on: false; }
+                }
             }
             if root.settings-page == 1 || root.settings-page == 3: Rectangle {
                 x: 252px; y: 80px; width: 680px; height: 300px;

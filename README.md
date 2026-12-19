@@ -20,12 +20,19 @@ Vela Player author (Stan Otermans) or Juxtopposed. "VLC" is a trademark of Video
 - If something goes wrong, the program writes `vela-player.log` next to `vela-player.exe`
   (or in `%LOCALAPPDATA%\VelaPlayer` when that folder is read-only) and shows a message box.
 
-## Status (v0.4.3, early)
+## Status (v0.4.4, early)
 
 Built and self-tested only on a GitHub Actions Windows runner, not on a real Windows PC.
-v0.2.0 and v0.2.1 are superseded by v0.4.3. v0.3.2 never shipped.
+v0.2.0 and v0.2.1 are superseded by v0.4.4. v0.3.2 never shipped.
 
-New in v0.4.3:
+New in v0.4.4:
+
+- The settings audio page scrolls in a window shorter than its content (720 px high), so its last rows
+  (Compressor, Spatial sound, Stereo widening) can be reached and are not cut off.
+- A library card that would be cut by the right edge of the window is hidden instead of shown half
+  clipped.
+
+Also in v0.4.3:
 
 - The start page is the empty Videos page, as in the member's real Windows 11 screenshot of the
   original: "No media yet" with Open files, Add media folder and Network stream... buttons.
@@ -44,8 +51,7 @@ Known issues in v0.4.3:
   calls return and the window runs.
 - Drag and drop: the empty state says "drag files here", but dropping files is not wired yet.
 - The welcome and theme screen still shows once on the first start.
-- Some settings content can be cut off at the bottom in a 720 px window.
-- Network streams are checked in CI only with an address that does not answer. Real streams
+- - Network streams are checked in CI only with an address that does not answer. Real streams
   are not tested.
 
 ## Status (v0.4.1, early)
