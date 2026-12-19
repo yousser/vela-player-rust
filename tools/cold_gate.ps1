@@ -3,8 +3,8 @@
 #   1. no plugin cache (plugins.dat removed)
 #   2. invalid plugin cache (plugins.dat holds garbage)
 #   3. the packaged plugin cache, after the zip round trip
-# A fourth case uses a plain ASCII folder and clip name with the packaged cache, as a control,
-# so a failure can be told apart from a path problem.
+# Later cases use a plain ASCII folder and clip name (control), and split the two kinds of
+# path (folder or clip name) so a failure can be told apart.
 # The app exits 7 when its largest UI-thread gap is over 250 ms. Each case writes one
 # ::notice annotation with the app's report and the libVLC steps from its log, so the
 # numbers show in the workflow summary even when the step passes. A failing case writes
@@ -22,7 +22,9 @@ $cases = @(
     @{ Name = "no plugin cache"; Folder = $spaced; Clip = "clip " + [char]0x00E9 + ".mp4"; Cache = "remove" },
     @{ Name = "invalid plugin cache"; Folder = $spaced; Clip = "clip " + [char]0x00E9 + ".mp4"; Cache = "garbage" },
     @{ Name = "packaged plugin cache"; Folder = $spaced; Clip = "clip " + [char]0x00E9 + ".mp4"; Cache = "keep" },
-    @{ Name = "control, plain path"; Folder = $plain; Clip = "clip.mp4"; Cache = "keep" }
+    @{ Name = "control, plain path"; Folder = $plain; Clip = "clip.mp4"; Cache = "keep" },
+    @{ Name = "split, spaced non-ASCII folder, plain clip"; Folder = $spaced; Clip = "clip.mp4"; Cache = "keep" },
+    @{ Name = "split, plain folder, non-ASCII clip"; Folder = $plain; Clip = "clip " + [char]0x00E9 + ".mp4"; Cache = "keep" }
 )
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 $failed = 0
