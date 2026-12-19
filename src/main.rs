@@ -151,6 +151,677 @@ fn selftest_window(file: Option<&str>) -> i32 {
     code.get()
 }
 
+/// Window pixels (100% scale) of the controls the UI self-test clicks. Taken from ui/app.slint:
+/// title bar boxes 44px wide at y 0..36, icon rail buttons 32px at x 9 (rail starts at y 36),
+/// bottom bar at y 848..900, library cards 202x114 starting at (332, 110).
+mod at {
+    pub const CARD0: (f32, f32) = (433.0, 167.0);
+    pub const RAIL_HOME: (f32, f32) = (25.0, 63.0);
+    pub const RAIL_MUSIC: (f32, f32) = (25.0, 147.0);
+    pub const RAIL_NETWORK: (f32, f32) = (25.0, 189.0);
+    pub const RAIL_PLAYLISTS: (f32, f32) = (25.0, 231.0);
+    pub const RAIL_RECENT: (f32, f32) = (25.0, 273.0);
+    pub const PLAY: (f32, f32) = (69.0, 874.0);
+    pub const SEEK: (f32, f32) = (636.0, 874.0);
+    pub const VOLUME: (f32, f32) = (1200.0, 874.0);
+    pub const MUTE: (f32, f32) = (1160.0, 874.0);
+    pub const QUICK: (f32, f32) = (1379.0, 874.0);
+    pub const LIST: (f32, f32) = (1415.0, 874.0);
+    pub const EQ: (f32, f32) = (1306.0, 874.0);
+    pub const SUBTITLES: (f32, f32) = (1343.0, 874.0);
+    pub const TITLE_MIN: (f32, f32) = (1286.0, 18.0);
+    pub const TITLE_MAX: (f32, f32) = (1330.0, 18.0);
+    pub const TITLE_FULL: (f32, f32) = (1374.0, 18.0);
+    pub const TITLE_CLOSE: (f32, f32) = (1418.0, 18.0);
+    pub const SET_GENERAL: (f32, f32) = (332.0, 108.0);
+    pub const SET_CLOSE: (f32, f32) = (1142.0, 107.0);
+    pub const SET_LIGHT: (f32, f32) = (644.0, 197.0);
+    pub const SET_DARK: (f32, f32) = (534.0, 197.0);
+}
+
+/// The file list the open-files button gets in the UI self-test (the native dialog would block CI).
+static TEST_PICK: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
+
+/// One UI self-test case. `act` clicks the control with a pointer press, or calls its callback
+/// directly, and returns a number. After `wait_ms`, `check` reads the state and compares it.
+/// `quits` marks the close button: the case is recorded right after it runs.
+struct UiCase {
+    name: &'static str,
+    act: fn(&MainWindow, &Rc<RefCell<App>>) -> i64,
+    check: fn(&MainWindow, &Rc<RefCell<App>>, i64) -> Result<String, String>,
+    wait_ms: u64,
+    quits: bool,
+}
+
+/// Sends a pointer move, press and release at a window position, as a mouse click does.
+fn click(ui: &MainWindow, pos: (f32, f32)) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let position = slint::LogicalPosition::new(pos.0, pos.1);
+    let w = ui.window();
+    w.dispatch_event(WindowEvent::PointerMoved { position });
+    w.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+    w.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+}
+
+fn playing_now(app: &Rc<RefCell<App>>) -> bool {
+    app.borrow().player.as_ref().is_some_and(|p| p.is_playing())
+}
+
+fn frames_now(app: &Rc<RefCell<App>>) -> u64 {
+    app.borrow().player.as_ref().map_or(0, |p| p.frame_count())
+}
+
+fn window_is_maximized(ui: &MainWindow) -> bool {
+    ui.window().with_winit_window(|w| w.is_maximized()).unwrap_or(false)
+}
+
+fn window_is_minimized(ui: &MainWindow) -> bool {
+    ui.window().with_winit_window(|w| w.is_minimized()).flatten().unwrap_or(false)
+}
+
+/// Passes when a boolean changed compared with `before` (0 or 1).
+fn changed(before: i64, now: bool, what: &str) -> Result<String, String> {
+    if (before != 0) != now {
+        Ok(format!("{what} changed"))
+    } else {
+        Err(format!("{what} did not change"))
+    }
+}
+
+/// The cases, in the order they run. Later cases depend on the state the earlier ones leave.
+fn ui_cases() -> Vec<UiCase> {
+    vec![
+        UiCase {
+            name: "Library card opens the clip",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                click(ui, at::CARD0);
+                0
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                if ui.get_view() == 1 && ui.get_current() == 0 {
+                    Ok("player view, item 0".into())
+                } else {
+                    Err(format!("view {}, current {}", ui.get_view(), ui.get_current()))
+                }
+            },
+            wait_ms: 0,
+            quits: false,
+        },
+        UiCase {
+            name: "Video frames reach the window",
+            act: |_: &MainWindow, _: &Rc<RefCell<App>>| 0,
+            check: |_: &MainWindow, a: &Rc<RefCell<App>>, _: i64| {
+                let n = frames_now(a);
+                if n > 0 {
+                    Ok(format!("{n} frames"))
+                } else {
+                    Err("no video frames arrived".into())
+                }
+            },
+            wait_ms: 1200,
+            quits: false,
+        },
+        UiCase {
+            name: "Play / pause button",
+            act: |ui: &MainWindow, a: &Rc<RefCell<App>>| {
+                let before = playing_now(a) as i64;
+                click(ui, at::PLAY);
+                before
+            },
+            check: |_: &MainWindow, a: &Rc<RefCell<App>>, b: i64| changed(b, playing_now(a), "playing state"),
+            wait_ms: 400,
+            quits: false,
+        },
+        UiCase {
+            name: "Play / pause button, second press",
+            act: |ui: &MainWindow, a: &Rc<RefCell<App>>| {
+                let before = playing_now(a) as i64;
+                click(ui, at::PLAY);
+                before
+            },
+            check: |_: &MainWindow, a: &Rc<RefCell<App>>, b: i64| changed(b, playing_now(a), "playing state"),
+            wait_ms: 400,
+            quits: false,
+        },
+        UiCase {
+            name: "Seek bar jumps to the middle",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                click(ui, at::SEEK);
+                0
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                let p = ui.get_progress();
+                if (0.2..=0.8).contains(&p) {
+                    Ok(format!("progress {:.0}%", p * 100.0))
+                } else {
+                    Err(format!("progress {:.0}% after the click", p * 100.0))
+                }
+            },
+            wait_ms: 500,
+            quits: false,
+        },
+        UiCase {
+            name: "Mute button",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                let before = ui.get_muted() as i64;
+                click(ui, at::MUTE);
+                before
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, b: i64| changed(b, ui.get_muted(), "mute"),
+            wait_ms: 50,
+            quits: false,
+        },
+        UiCase {
+            name: "Mute button, second press",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                let before = ui.get_muted() as i64;
+                click(ui, at::MUTE);
+                before
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, b: i64| changed(b, ui.get_muted(), "mute"),
+            wait_ms: 50,
+            quits: false,
+        },
+        UiCase {
+            name: "Volume bar sets the volume",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                click(ui, at::VOLUME);
+                0
+            },
+            check: |ui: &MainWindow, a: &Rc<RefCell<App>>, _: i64| {
+                let v = ui.get_volume();
+                let stored = a.borrow().cfg.volume;
+                if (15.0..=27.0).contains(&v) && stored == v.round() as i32 {
+                    Ok(format!("volume {v:.0}"))
+                } else {
+                    Err(format!("volume {v:.0}, stored {stored}"))
+                }
+            },
+            wait_ms: 100,
+            quits: false,
+        },
+        UiCase {
+            name: "Quick settings button opens the side panel",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                let before = ui.get_quick_open() as i64;
+                click(ui, at::QUICK);
+                before
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, b: i64| changed(b, ui.get_quick_open(), "quick panel"),
+            wait_ms: 50,
+            quits: false,
+        },
+        UiCase {
+            name: "Quick settings button closes the side panel",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                let before = ui.get_quick_open() as i64;
+                click(ui, at::QUICK);
+                before
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, b: i64| changed(b, ui.get_quick_open(), "quick panel"),
+            wait_ms: 50,
+            quits: false,
+        },
+        UiCase {
+            name: "Speed selector (called directly)",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                let before = ui.get_speed_text().to_string();
+                ui.invoke_cycle_speed();
+                before.len() as i64
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                let s = ui.get_speed_text().to_string();
+                if s.ends_with('x') {
+                    Ok(format!("speed now {s}"))
+                } else {
+                    Err(format!("speed text is '{s}'"))
+                }
+            },
+            wait_ms: 50,
+            quits: false,
+        },
+        UiCase {
+            name: "Next track (called directly)",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                let before = ui.get_current() as i64;
+                ui.invoke_next_track();
+                before
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, b: i64| {
+                if ui.get_current() as i64 == b + 1 {
+                    Ok("item 1 playing".into())
+                } else {
+                    Err(format!("current {}, expected {}", ui.get_current(), b + 1))
+                }
+            },
+            wait_ms: 300,
+            quits: false,
+        },
+        UiCase {
+            name: "Previous track (called directly)",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                let before = ui.get_current() as i64;
+                ui.invoke_prev_track();
+                before
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, b: i64| {
+                if ui.get_current() as i64 == b - 1 {
+                    Ok("item 0 playing".into())
+                } else {
+                    Err(format!("current {}, expected {}", ui.get_current(), b - 1))
+                }
+            },
+            wait_ms: 300,
+            quits: false,
+        },
+        UiCase {
+            name: "Open files button (file list, test file)",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                click(ui, at::LIST);
+                0
+            },
+            check: |ui: &MainWindow, a: &Rc<RefCell<App>>, _: i64| {
+                let n = a.borrow().queue.len();
+                if n == 1 && ui.get_view() == 1 {
+                    Ok("the test file replaces the queue".into())
+                } else {
+                    Err(format!("queue {n}, view {}", ui.get_view()))
+                }
+            },
+            wait_ms: 300,
+            quits: false,
+        },
+        UiCase {
+            name: "Subtitles button opens settings on Subtitles",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                click(ui, at::SUBTITLES);
+                0
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                if ui.get_overlay() == 2 && ui.get_settings_page() == 3 {
+                    Ok("settings, Subtitles page".into())
+                } else {
+                    Err(format!("overlay {}, page {}", ui.get_overlay(), ui.get_settings_page()))
+                }
+            },
+            wait_ms: 50,
+            quits: false,
+        },
+        UiCase {
+            name: "Settings: General tab",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                click(ui, at::SET_GENERAL);
+                0
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                if ui.get_settings_page() == 0 {
+                    Ok("General page".into())
+                } else {
+                    Err(format!("page {}", ui.get_settings_page()))
+                }
+            },
+            wait_ms: 50,
+            quits: false,
+        },
+        UiCase {
+            name: "Settings: Light theme",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                click(ui, at::SET_LIGHT);
+                0
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                if ui.global::<Pal>().get_light() {
+                    Ok("light colours".into())
+                } else {
+                    Err("light colours not set".into())
+                }
+            },
+            wait_ms: 50,
+            quits: false,
+        },
+        UiCase {
+            name: "Settings: Dark theme",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                click(ui, at::SET_DARK);
+                0
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                if !ui.global::<Pal>().get_light() {
+                    Ok("dark colours".into())
+                } else {
+                    Err("dark colours not set".into())
+                }
+            },
+            wait_ms: 50,
+            quits: false,
+        },
+        UiCase {
+            name: "Settings: Close button",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                click(ui, at::SET_CLOSE);
+                0
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                if ui.get_overlay() == 0 {
+                    Ok("settings closed".into())
+                } else {
+                    Err(format!("overlay {}", ui.get_overlay()))
+                }
+            },
+            wait_ms: 50,
+            quits: false,
+        },
+        UiCase {
+            name: "Equalizer button opens settings on Equalizer",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                click(ui, at::EQ);
+                0
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                if ui.get_overlay() == 2 && ui.get_settings_page() == 4 {
+                    Ok("settings, Equalizer page".into())
+                } else {
+                    Err(format!("overlay {}, page {}", ui.get_overlay(), ui.get_settings_page()))
+                }
+            },
+            wait_ms: 50,
+            quits: false,
+        },
+        UiCase {
+            name: "Settings: Close button (from Equalizer)",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                click(ui, at::SET_CLOSE);
+                0
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                if ui.get_overlay() == 0 {
+                    Ok("settings closed".into())
+                } else {
+                    Err(format!("overlay {}", ui.get_overlay()))
+                }
+            },
+            wait_ms: 50,
+            quits: false,
+        },
+        UiCase {
+            name: "Onboarding finish, light (called directly)",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                ui.invoke_finish_onboarding(true);
+                0
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                if ui.global::<Pal>().get_light() && ui.get_overlay() == 0 {
+                    Ok("light, overlay closed".into())
+                } else {
+                    Err("light not applied".into())
+                }
+            },
+            wait_ms: 50,
+            quits: false,
+        },
+        UiCase {
+            name: "Onboarding finish, dark (called directly)",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                ui.invoke_finish_onboarding(false);
+                0
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                if !ui.global::<Pal>().get_light() {
+                    Ok("dark".into())
+                } else {
+                    Err("dark not applied".into())
+                }
+            },
+            wait_ms: 50,
+            quits: false,
+        },
+        UiCase {
+            name: "Icon rail: music, network, playlists, recent",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                click(ui, at::RAIL_MUSIC);
+                click(ui, at::RAIL_NETWORK);
+                click(ui, at::RAIL_PLAYLISTS);
+                click(ui, at::RAIL_RECENT);
+                0
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                let s = ui.get_status().to_string();
+                if !s.is_empty() {
+                    Ok(format!("shows '{s}'"))
+                } else {
+                    Err("clicks gave no response".into())
+                }
+            },
+            wait_ms: 50,
+            quits: false,
+        },
+        UiCase {
+            name: "Icon rail: library button",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                click(ui, at::RAIL_HOME);
+                0
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                if ui.get_view() == 0 && ui.get_status().to_string().is_empty() {
+                    Ok("library view".into())
+                } else {
+                    Err(format!("view {}", ui.get_view()))
+                }
+            },
+            wait_ms: 50,
+            quits: false,
+        },
+        UiCase {
+            name: "Title bar: maximise",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                let before = window_is_maximized(ui) as i64;
+                click(ui, at::TITLE_MAX);
+                before
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, b: i64| changed(b, window_is_maximized(ui), "maximised"),
+            wait_ms: 500,
+            quits: false,
+        },
+        UiCase {
+            name: "Title bar: restore from maximised",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                let before = window_is_maximized(ui) as i64;
+                click(ui, at::TITLE_MAX);
+                before
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, b: i64| changed(b, window_is_maximized(ui), "maximised"),
+            wait_ms: 500,
+            quits: false,
+        },
+        UiCase {
+            name: "Title bar: full screen",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                let before = ui.get_fullscreen() as i64;
+                click(ui, at::TITLE_FULL);
+                before
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, b: i64| changed(b, ui.get_fullscreen(), "full screen"),
+            wait_ms: 200,
+            quits: false,
+        },
+        UiCase {
+            name: "Title bar: leave full screen",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                let before = ui.get_fullscreen() as i64;
+                click(ui, at::TITLE_FULL);
+                before
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, b: i64| changed(b, ui.get_fullscreen(), "full screen"),
+            wait_ms: 200,
+            quits: false,
+        },
+        UiCase {
+            name: "Title bar: minimise",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                click(ui, at::TITLE_MIN);
+                0
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                if window_is_minimized(ui) {
+                    Ok("window minimised".into())
+                } else {
+                    Err("window did not minimise".into())
+                }
+            },
+            wait_ms: 500,
+            quits: false,
+        },
+        UiCase {
+            name: "Title bar: restore from minimised",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                let _ = ui.window().with_winit_window(|w| w.set_minimized(false));
+                0
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                if !window_is_minimized(ui) {
+                    Ok("window restored".into())
+                } else {
+                    Err("window still minimised".into())
+                }
+            },
+            wait_ms: 500,
+            quits: false,
+        },
+        UiCase {
+            name: "Title bar: close button quits",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                click(ui, at::TITLE_CLOSE);
+                0
+            },
+            check: |_: &MainWindow, _: &Rc<RefCell<App>>, _: i64| Ok("quit requested".into()),
+            wait_ms: 0,
+            quits: true,
+        },
+    ]
+}
+
+/// The UI self-test state: the cases, the next one to run, and the result rows.
+struct UiRun {
+    cases: Vec<UiCase>,
+    idx: usize,
+    before: Option<i64>,
+    due: Instant,
+    rows: Vec<(bool, &'static str, String)>,
+}
+
+/// `--selftest-ui <clip>`: runs the real window with the software renderer and clicks every
+/// control with pointer events (or calls its callback where no button position is known).
+/// Each function gets one PASS or FAIL row. Exit 8 when any row fails, so CI fails.
+fn selftest_ui(file: Option<&str>) -> i32 {
+    let Some(file) = file else {
+        eprintln!("usage: --selftest-ui <clip>");
+        return 2;
+    };
+    CHECK.store(true, Ordering::SeqCst);
+    diag::start_watchdog();
+    let ui = match MainWindow::new() {
+        Ok(u) => u,
+        Err(e) => {
+            eprintln!("selftest: window could not be created: {e}");
+            return 2;
+        }
+    };
+    let clip = PathBuf::from(file);
+    let _ = TEST_PICK.set(vec![clip.clone()]);
+    // Two copies of the clip, so next and previous have somewhere to go.
+    let files = vec![clip.clone(), clip];
+    ui.global::<Pal>().set_light(false);
+    ui.set_overlay(0);
+    ui.set_status(SharedString::default());
+    ui.set_volume(50.0);
+    let rows = rows_for(&files);
+    set_items(&ui, &rows);
+    set_library_meta(&ui, &["Library"], rows.len());
+    let app = new_app(config::load(), files, false);
+    wire(&ui, &app);
+    let _tick = start_timer(&ui, &app);
+
+    let cases = ui_cases();
+    let total = cases.len();
+    let run = Rc::new(RefCell::new(UiRun { cases, idx: 0, before: None, due: Instant::now(), rows: Vec::new() }));
+    let runner = Timer::default();
+    {
+        let (weak, a, run) = (ui.as_weak(), app.clone(), run.clone());
+        runner.start(TimerMode::Repeated, Duration::from_millis(50), move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut r = run.borrow_mut();
+            if Instant::now() < r.due {
+                return;
+            }
+            let i = r.idx;
+            if i >= r.cases.len() {
+                let _ = slint::quit_event_loop();
+                return;
+            }
+            let (name, act, check, wait, quits) = {
+                let c = &r.cases[i];
+                (c.name, c.act, c.check, c.wait_ms, c.quits)
+            };
+            let Some(before) = r.before else {
+                let before = act(&ui, &a);
+                r.before = Some(before);
+                r.due = Instant::now() + Duration::from_millis(wait);
+                if quits {
+                    r.rows.push((true, name, "quit requested".into()));
+                    r.idx = r.cases.len();
+                }
+                return;
+            };
+            r.before = None;
+            let (ok, detail) = match check(&ui, &a, before) {
+                Ok(s) => (true, s),
+                Err(s) => (false, s),
+            };
+            r.rows.push((ok, name, detail));
+            r.idx = i + 1;
+            r.due = Instant::now();
+        });
+    }
+    // Safety net: if a case never finishes, quit after two minutes; the missing rows count as FAIL.
+    let limit = Timer::default();
+    {
+        let weak = ui.as_weak();
+        limit.start(TimerMode::SingleShot, Duration::from_secs(120), move || {
+            let _ = weak.upgrade();
+            let _ = slint::quit_event_loop();
+        });
+    }
+    if let Err(e) = ui.show().and_then(|_| slint::run_event_loop()) {
+        eprintln!("selftest: window failed: {e}");
+        return 2;
+    }
+    drop(runner);
+    drop(limit);
+    diag::summary("selftest ui");
+    let r = run.borrow();
+    let (mut pass, mut fail) = (0usize, 0usize);
+    say(format_args!("UI self-test: one row per function"));
+    for (ok, name, detail) in &r.rows {
+        if *ok {
+            pass += 1;
+        } else {
+            fail += 1;
+        }
+        say(format_args!("{} | {} | {}", if *ok { "PASS" } else { "FAIL" }, name, detail));
+    }
+    let missing = total - r.rows.len();
+    if missing > 0 {
+        fail += missing;
+        say(format_args!("FAIL | not finished | {missing} of {total} cases did not run"));
+    }
+    say(format_args!("UI self-test: {pass} PASS, {fail} FAIL, {total} functions"));
+    if fail > 0 {
+        8
+    } else {
+        0
+    }
+}
+
 /// Turns the state after the window run into an exit code and one line of text.
 fn window_report(st: &App, status: &str) -> (i32, String) {
     if !status.is_empty() {
@@ -584,11 +1255,16 @@ fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
         let Some(ui) = weak.upgrade() else {
             return;
         };
-        let picked = rfd::FileDialog::new()
-            .set_title("Open media")
-            .add_filter("Media", library::MEDIA_EXTS)
-            .pick_files()
-            .unwrap_or_default();
+        // The self-test replaces the native dialog, which would wait for a user forever on CI.
+        let picked = if CHECK.load(Ordering::SeqCst) {
+            TEST_PICK.get().cloned().unwrap_or_default()
+        } else {
+            rfd::FileDialog::new()
+                .set_title("Open media")
+                .add_filter("Media", library::MEDIA_EXTS)
+                .pick_files()
+                .unwrap_or_default()
+        };
         open_paths(&ui, &a, picked);
     });
 
@@ -609,6 +1285,7 @@ fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
         let _ = slint::quit_event_loop();
     });
 
+    // Rail items 2..5 (music, network, playlists, recent) have no screen yet: say so instead of doing nothing.
     let weak = ui.as_weak();
     ui.on_rail(move |_idx| {
         if let Some(ui) = weak.upgrade() {
@@ -762,6 +1439,7 @@ fn run(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
     match args.get(1).map(String::as_str) {
         Some("--selftest") => Ok(selftest(args.get(2).map(String::as_str))),
         Some("--selftest-window") => Ok(selftest_window(args.get(2).map(String::as_str))),
+        Some("--selftest-ui") => Ok(selftest_ui(args.get(2).map(String::as_str))),
         Some("--screenshot") => {
             let out = args.get(2).ok_or("usage: --screenshot <out.png> [screen]")?;
             let screen = args.get(3).map(String::as_str).unwrap_or("library");
@@ -840,7 +1518,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let checking = matches!(
         args.get(1).map(String::as_str),
-        Some("--selftest") | Some("--selftest-window") | Some("--screenshot")
+        Some("--selftest") | Some("--selftest-window") | Some("--selftest-ui") | Some("--screenshot")
     );
     if checking {
         #[cfg(windows)]

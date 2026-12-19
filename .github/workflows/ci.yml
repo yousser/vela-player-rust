@@ -107,6 +107,15 @@ jobs:
           # must reach the window.
           & tools\run_gui_exe.ps1 -Exe "target\release\vela-player.exe" -Arguments @("--selftest-window", "dist\clip.mp4") -Expect "window played"
 
+      - name: UI self-test (every button clicked in the real window, any FAIL fails CI)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # Clicks each control with pointer events (or calls its callback where no button
+          # position is known) and checks the state it leaves. Prints one PASS or FAIL row per
+          # function; the program exits 8 when any row fails, which fails this step.
+          & tools\run_gui_exe.ps1 -Exe "target\release\vela-player.exe" -Arguments @("--selftest-ui", "dist\clip.mp4") -Expect "UI self-test:"
+
       - name: Large video check (1080p and 4K through the real window, no UI stall)
         shell: pwsh
         run: |
