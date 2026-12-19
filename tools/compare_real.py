@@ -43,7 +43,7 @@ def main() -> int:
     sheet.paste(ours, (w + gap, top))
     draw = ImageDraw.Draw(sheet)
     draw.text((6, 8), "Original (real Windows 11 screenshot, client area)", fill=(0, 0, 0))
-    draw.text((w + gap + 6, 8), "Vela Player v0.4.2 (same screen, 1126 x 720)", fill=(0, 0, 0))
+    draw.text((w + gap + 6, 8), "Vela Player v0.4.3 (same screen, 1126 x 720)", fill=(0, 0, 0))
     sheet.save(os.path.join(out, "compare-library-real.png"))
     shade = np.clip(diff * 3, 0, 255).astype(np.uint8)
     Image.fromarray(shade).save(os.path.join(out, "compare-library-real-diff.png"))

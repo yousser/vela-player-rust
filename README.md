@@ -20,30 +20,33 @@ Vela Player author (Stan Otermans) or Juxtopposed. "VLC" is a trademark of Video
 - If something goes wrong, the program writes `vela-player.log` next to `vela-player.exe`
   (or in `%LOCALAPPDATA%\VelaPlayer` when that folder is read-only) and shows a message box.
 
-## Status (v0.4.2, early)
+## Status (v0.4.3, early)
 
 Built and self-tested only on a GitHub Actions Windows runner, not on a real Windows PC.
-v0.2.0 and v0.2.1 are superseded by v0.4.2. v0.3.2 never shipped.
+v0.2.0 and v0.2.1 are superseded by v0.4.3. v0.3.2 never shipped.
 
-New in v0.4.2:
+New in v0.4.3:
 
-- The window opens at 1126 x 720 logical pixels, the size of the original's content area in its
-  real Windows 11 screenshot. The title bar is 34 px, the icon rail and the bottom bar 50 px.
-- The icons are drawn at about 14 px glyph size, as in the original (they were about 18 px).
-- On Windows 11 the window gets the native rounded corners and a thin border (through DWM,
-  loaded by name; Windows 10 keeps square corners and still runs).
-- The icon rail has a TV button between radio and playlists. It shows "This section is not built yet".
-- The settings window fits inside a 720 px high window.
-- A new fidelity check compares the library screen with the member's real screenshot of the
-  original (`tools/compare_real.py`, reference in `tools/ref/`).
+- The start page is the empty Videos page, as in the member's real Windows 11 screenshot of the
+  original: "No media yet" with Open files, Add media folder and Network stream... buttons.
+  The library has no demo items any more. Items appear only from the folders that were scanned.
+- Open files opens the file picker and plays the chosen file.
+- Add media folder opens a folder picker and scans the folder in the background.
+- Network stream... opens a dialog. The address (http, https, rtsp, rtmp or mms) plays through libVLC.
+- The bottom bar, the toolbar and the grid are placed as in the original. The grid has five columns
+  that fit the window, so the last column is no longer cut off.
+- Fidelity against the member's real screenshot: mean difference 1.45 (was 11.88 in v0.4.2).
+  This is a pixel comparison of one screen, not proof that every pixel matches.
 
-Known issues in v0.4.2:
+Known issues in v0.4.3:
 
 - Rounded corners and the border need Windows 11. Not checked on a real PC; CI only checks that the
   calls return and the window runs.
-- The library header and the empty state are not an exact match yet (the original shows "Videos" and
-  an empty state with its own buttons).
+- Drag and drop: the empty state says "drag files here", but dropping files is not wired yet.
+- The welcome and theme screen still shows once on the first start.
 - Some settings content can be cut off at the bottom in a 720 px window.
+- Network streams are checked in CI only with an address that does not answer. Real streams
+  are not tested.
 
 ## Status (v0.4.1, early)
 
