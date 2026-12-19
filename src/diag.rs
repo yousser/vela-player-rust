@@ -5,8 +5,9 @@
 
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use crate::winapi;
 
@@ -86,4 +87,47 @@ pub fn install_panic_hook() {
         log(&format!("PANIC{place}: {message}"));
         show(&format!("Vela Player stopped unexpectedly.\n\nDetails are in {}.", log_location()));
     }));
+}
+
+/// Milliseconds since start-up of the last UI heartbeat (see `heartbeat`).
+static LAST_BEAT_MS: AtomicU64 = AtomicU64::new(0);
+/// The last start-up or playback step, so a stall report says where it happened.
+static STAGE: Mutex<String> = Mutex::new(String::new());
+static START: OnceLock<Instant> = OnceLock::new();
+
+fn now_ms() -> u64 {
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// Called from the UI timer every tick. Stops being called when the UI thread is stuck.
+pub fn heartbeat() {
+    LAST_BEAT_MS.store(now_ms(), Ordering::SeqCst);
+}
+
+/// Records a step (window shown, file opened, and so on) and writes it to the log.
+pub fn stage(text: &str) {
+    if let Ok(mut s) = STAGE.lock() {
+        *s = text.to_string();
+    }
+    log(text);
+}
+
+/// Background thread that logs when the UI thread has not ticked for 5 seconds.
+pub fn start_watchdog() {
+    heartbeat();
+    let _ = std::thread::Builder::new().name("watchdog".into()).spawn(|| {
+        let mut stalled = false;
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let gap = now_ms().saturating_sub(LAST_BEAT_MS.load(Ordering::SeqCst));
+            if gap > 5000 && !stalled {
+                stalled = true;
+                let stage = STAGE.lock().map(|s| s.clone()).unwrap_or_default();
+                log(&format!("UI stalled for {} s, last step: {stage}", gap / 1000));
+            } else if gap <= 1000 && stalled {
+                stalled = false;
+                log("UI responsive again");
+            }
+        }
+    });
 }

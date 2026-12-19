@@ -107,6 +107,28 @@ jobs:
           # must reach the window.
           & tools\run_gui_exe.ps1 -Exe "target\release\vela-player.exe" -Arguments @("--selftest-window", "dist\clip.mp4") -Expect "window played"
 
+      - name: Large video check (1080p and 4K through the real window, no UI stall)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # Six-second 1080p and 4K test clips. Both must play through the real window, and the
+          # program log must show no UI stall (the watchdog logs one when the window stops
+          # responding for more than five seconds).
+          $ff = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
+          & $ff -y -loglevel error -f lavfi -i "testsrc=size=1920x1080:rate=30" -t 6 -c:v libx264 -preset ultrafast -pix_fmt yuv420p "$env:RUNNER_TEMP\hd.mp4"
+          & $ff -y -loglevel error -f lavfi -i "testsrc=size=3840x2160:rate=30" -t 6 -c:v libx264 -preset ultrafast -pix_fmt yuv420p "$env:RUNNER_TEMP\uhd.mp4"
+          Copy-Item "$env:RUNNER_TEMP\hd.mp4" "dist\hd.mp4"
+          Copy-Item "$env:RUNNER_TEMP\uhd.mp4" "dist\uhd.mp4"
+          $log = "target\release\vela-player.log"
+          Remove-Item $log -ErrorAction SilentlyContinue
+          foreach ($clip in @("dist\hd.mp4", "dist\uhd.mp4")) {
+            & tools\run_gui_exe.ps1 -Exe "target\release\vela-player.exe" -Arguments @("--selftest-window", $clip) -Expect "window played"
+          }
+          if ((Test-Path $log) -and (Select-String -Path $log -Pattern "UI stalled" -Quiet)) {
+            Get-Content $log
+            throw "The window stopped responding while a large video played"
+          }
+
       - name: Clean run from the zip (only Windows folders on PATH)
         shell: pwsh
         run: |

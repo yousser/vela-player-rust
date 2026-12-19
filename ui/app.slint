@@ -334,6 +334,10 @@ export component MainWindow inherits Window {
     callback set-volume(float);
     callback toggle-mute();
     callback toggle-fullscreen();
+    callback start-drag();
+    callback toggle-maximize();
+    callback minimize-window();
+    callback resize-window(int);
     callback next-track();
     callback prev-track();
     callback cycle-speed();
@@ -365,17 +369,23 @@ export component MainWindow inherits Window {
             color: Pal.text2; font-size: 13px;
             horizontal-alignment: center; vertical-alignment: center;
         }
+        // Empty part of the title bar: dragging moves the window, double-click maximizes or restores it.
+        drag-ta := TouchArea {
+            x: 0px; y: 0px; width: root.width - 176px; height: root.top-h;
+            moved => { if (self.pressed) { root.start-drag(); } }
+            double-clicked => { root.toggle-maximize(); }
+        }
         Rectangle {
             x: root.width - 176px; y: 0px; width: 44px; height: root.top-h;
             background: min-ta.has-hover ? Pal.panel2 : transparent;
             Icon { x: 10px; y: 6px; commands: Ico.minBtn; stroke: Pal.text2; }
-            min-ta := TouchArea { }
+            min-ta := TouchArea { clicked => { root.minimize-window(); } }
         }
         Rectangle {
             x: root.width - 132px; y: 0px; width: 44px; height: root.top-h;
             background: max-ta.has-hover ? Pal.panel2 : transparent;
             Icon { x: 10px; y: 6px; commands: Ico.maxBtn; stroke: Pal.text2; }
-            max-ta := TouchArea { }
+            max-ta := TouchArea { clicked => { root.toggle-maximize(); } }
         }
         Rectangle {
             x: root.width - 88px; y: 0px; width: 44px; height: root.top-h;
@@ -808,4 +818,23 @@ export component MainWindow inherits Window {
             }
         }
     }
+
+    // Resize edges: 6px strips on the sides and corners, on top of the content.
+    // Direction numbers: 0 north, 1 south, 2 east, 3 west, 4 north-east, 5 north-west, 6 south-east, 7 south-west.
+    rz-n := TouchArea { x: 6px; y: 0px; width: root.width - 12px; height: 4px; mouse-cursor: ns-resize;
+        pointer-event(ev) => { if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) { root.resize-window(0); } } }
+    rz-s := TouchArea { x: 6px; y: root.height - 6px; width: root.width - 12px; height: 6px; mouse-cursor: ns-resize;
+        pointer-event(ev) => { if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) { root.resize-window(1); } } }
+    rz-e := TouchArea { x: root.width - 6px; y: 6px; width: 6px; height: root.height - 12px; mouse-cursor: ew-resize;
+        pointer-event(ev) => { if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) { root.resize-window(2); } } }
+    rz-w := TouchArea { x: 0px; y: 6px; width: 6px; height: root.height - 12px; mouse-cursor: ew-resize;
+        pointer-event(ev) => { if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) { root.resize-window(3); } } }
+    rz-ne := TouchArea { x: root.width - 6px; y: 0px; width: 6px; height: 6px; mouse-cursor: nesw-resize;
+        pointer-event(ev) => { if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) { root.resize-window(4); } } }
+    rz-nw := TouchArea { x: 0px; y: 0px; width: 6px; height: 6px; mouse-cursor: nwse-resize;
+        pointer-event(ev) => { if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) { root.resize-window(5); } } }
+    rz-se := TouchArea { x: root.width - 6px; y: root.height - 6px; width: 6px; height: 6px; mouse-cursor: nwse-resize;
+        pointer-event(ev) => { if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) { root.resize-window(6); } } }
+    rz-sw := TouchArea { x: 0px; y: root.height - 6px; width: 6px; height: 6px; mouse-cursor: nesw-resize;
+        pointer-event(ev) => { if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) { root.resize-window(7); } } }
 }

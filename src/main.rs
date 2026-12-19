@@ -70,6 +70,7 @@ fn selftest(file: Option<&str>) -> i32 {
 /// and video frames must reach the window. Exit 0 means it worked.
 fn selftest_window(file: Option<&str>) -> i32 {
     CHECK.store(true, Ordering::SeqCst);
+    diag::start_watchdog();
     let ui = match MainWindow::new() {
         Ok(u) => u,
         Err(e) => {
@@ -277,6 +278,7 @@ fn play_index(ui: &MainWindow, app: &Rc<RefCell<App>>, idx: usize) {
         return;
     };
     a.qpos = idx;
+    diag::stage(&format!("opening item {idx}"));
     if a.inst.is_none() {
         let aout = if CHECK.load(Ordering::SeqCst) { "--aout=dummy" } else { "--aout=any" };
         match vlc::Instance::new(&["--intf=dummy", "--no-video-title-show", "--no-osd", "--vout=vmem", aout]) {
@@ -323,8 +325,7 @@ fn play_index(ui: &MainWindow, app: &Rc<RefCell<App>>, idx: usize) {
     }
 }
 
-fn push_frame(ui: &MainWindow, w: u32, h: u32, rgba: &[u8]) {
-    let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(rgba, w, h);
+fn push_frame(ui: &MainWindow, buf: SharedPixelBuffer<Rgba8Pixel>) {
     ui.set_video_frame(Image::from_rgba8(buf));
     ui.set_has_video(true);
 }
@@ -345,8 +346,9 @@ fn tick(ui: &MainWindow, app: &Rc<RefCell<App>>) {
         if p.state() == vlc::STATE_ENDED {
             ended = true;
         }
-        if let Some((w, h, rgba)) = p.take_frame() {
-            push_frame(ui, w, h, &rgba);
+        diag::heartbeat();
+        if let Some(buf) = p.take_frame() {
+            push_frame(ui, buf);
         }
     }
     if ended {
@@ -477,6 +479,50 @@ fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     });
 
     let weak = ui.as_weak();
+    // Frameless window: the title bar and the edges do what the system frame would do.
+    let weak = ui.as_weak();
+    ui.on_start_drag(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.window().with_winit_window(|w| {
+                if w.is_maximized() {
+                    w.set_maximized(false);
+                }
+                let _ = w.drag_window();
+            });
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_toggle_maximize(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.window().with_winit_window(|w| w.set_maximized(!w.is_maximized()));
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_minimize_window(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.window().with_winit_window(|w| w.set_minimized(true));
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_resize_window(move |dir| {
+        use winit::window::ResizeDirection as D;
+        let d = match dir {
+            0 => D::North,
+            1 => D::South,
+            2 => D::East,
+            3 => D::West,
+            4 => D::NorthEast,
+            5 => D::NorthWest,
+            6 => D::SouthEast,
+            _ => D::SouthWest,
+        };
+        if let Some(ui) = weak.upgrade() {
+            ui.window().with_winit_window(|w| {
+                let _ = w.drag_resize_window(d);
+            });
+        }
+    });
+
     ui.on_toggle_fullscreen(move || {
         if let Some(ui) = weak.upgrade() {
             let on = !ui.get_fullscreen();
@@ -744,24 +790,38 @@ fn gui(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     ui.set_status(SharedString::default());
     ui.set_volume(volume);
 
-    let (queue, rows) = if demo {
-        (Vec::new(), demo_rows())
-    } else {
-        library_rows(&cfg.library_folders)
-    };
-    set_items(&ui, &rows);
-    set_library_meta(&ui, &["Library", crumb_label.as_str()], queue.len().max(rows.len()));
-
-    let app = new_app(cfg, queue, demo);
+    let folders = cfg.library_folders.clone();
+    let app = new_app(cfg, Vec::new(), demo);
     wire(&ui, &app);
 
-    if !files.is_empty() {
-        app.borrow_mut().queue = files;
-        play_index(&ui, &app, 0);
-    }
+    // The window is shown first. The library scan and the first file start one tick later,
+    // so nothing slow runs before the first frame.
+    let weak = ui.as_weak();
+    let a = app.clone();
+    let startup = Timer::default();
+    startup.start(TimerMode::SingleShot, Duration::from_millis(150), move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        diag::stage("window shown, loading library");
+        let (queue, rows) = if demo { (Vec::new(), demo_rows()) } else { library_rows(&folders) };
+        set_items(&ui, &rows);
+        set_library_meta(&ui, &["Library", crumb_label.as_str()], queue.len().max(rows.len()));
+        a.borrow_mut().queue = queue;
+        diag::stage(&format!("library ready, {} items", rows.len()));
+        if !files.is_empty() {
+            a.borrow_mut().queue = files.clone();
+            play_index(&ui, &a, 0);
+        }
+    });
 
     let _timer = start_timer(&ui, &app);
+    diag::start_watchdog();
     ui.run()?;
+    diag::stage("window closed");
+    // Leaving the player running lets the process exit at once, without stopping VLC on this thread.
+    std::mem::forget(app);
+    std::mem::forget(startup);
     Ok(())
 }
 

@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::{diag, winapi};
+use slint::{Rgba8Pixel, SharedPixelBuffer};
 
 pub const STATE_ENDED: c_int = 6;
 pub const STATE_ERROR: c_int = 7;
@@ -152,6 +153,11 @@ type Shared = Arc<Mutex<FrameSlot>>;
 // the active slot from here. Only one player exists at a time.
 static ACTIVE_SLOT: AtomicPtr<Mutex<FrameSlot>> = AtomicPtr::new(ptr::null_mut());
 
+/// Largest picture we decode into. Bigger videos (4K) are scaled down by libVLC
+/// before they reach us, which keeps each frame copy small and the UI responsive.
+const MAX_W: f64 = 1280.0;
+const MAX_H: f64 = 720.0;
+
 unsafe extern "C" fn format_setup(_opaque: *mut *mut c_void, chroma: *mut c_char, width: *mut u32, height: *mut u32, pitches: *mut u32, lines: *mut u32) -> u32 {
     let slot_ptr = ACTIVE_SLOT.load(Ordering::SeqCst);
     if slot_ptr.is_null() || chroma.is_null() || width.is_null() || height.is_null() {
@@ -161,6 +167,12 @@ unsafe extern "C" fn format_setup(_opaque: *mut *mut c_void, chroma: *mut c_char
     if w == 0 || h == 0 || w > 8192 || h > 8192 {
         return 0;
     }
+    // Scale down to fit 1280x720, keeping the aspect ratio. libVLC scales the picture to the new size.
+    let scale = (MAX_W / w as f64).min(MAX_H / h as f64).min(1.0);
+    let w = ((w as f64 * scale).floor() as u32).max(2);
+    let h = ((h as f64 * scale).floor() as u32).max(2);
+    *width = w;
+    *height = h;
     let mut slot = (*slot_ptr).lock().unwrap_or_else(|e| e.into_inner());
     slot.width = w;
     slot.height = h;
@@ -367,17 +379,19 @@ impl Player {
     }
 
     /// Returns the newest frame as RGBA bytes, if one arrived since the last call.
-    pub fn take_frame(&self) -> Option<(u32, u32, Vec<u8>)> {
+    /// Copies the newest displayed frame into an RGBA buffer for Slint, in one pass.
+    /// libVLC gives BGRA, so red and blue are swapped while copying.
+    pub fn take_frame(&self) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
         let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         if !slot.fresh {
             return None;
         }
         slot.fresh = false;
-        let mut rgba = slot.front.clone();
-        for px in rgba.chunks_exact_mut(4) {
-            px.swap(0, 2);
+        let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(slot.width, slot.height);
+        for (dst, src) in buf.make_mut_slice().iter_mut().zip(slot.front.chunks_exact(4)) {
+            *dst = Rgba8Pixel { r: src[2], g: src[1], b: src[0], a: src[3] };
         }
-        Some((slot.width, slot.height, rgba))
+        Some(buf)
     }
 }
 
