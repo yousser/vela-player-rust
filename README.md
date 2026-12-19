@@ -20,10 +20,30 @@ Vela Player author (Stan Otermans) or Juxtopposed. "VLC" is a trademark of Video
 - If something goes wrong, the program writes `vela-player.log` next to `vela-player.exe`
   (or in `%LOCALAPPDATA%\VelaPlayer` when that folder is read-only) and shows a message box.
 
-## Status (v0.4.0, early)
+## Status (v0.4.1, early)
 
 Built and self-tested only on a GitHub Actions Windows runner, not on a real Windows PC.
-v0.2.0 and v0.2.1 are superseded by v0.4.0. v0.3.2 never shipped.
+v0.2.0 and v0.2.1 are superseded by v0.4.1. v0.3.2 never shipped.
+
+New in v0.4.1:
+
+- Lengths for every format are asked from libVLC in the background, with a 5-second limit per
+  file, and cached in settings. MP4 and MOV files still use the fast header read first.
+- Start-up resumes the last file at the saved position, paused (not playing). The library stays
+  on screen. A file that is no longer there is skipped without a message, and a position near the
+  start or the end starts from the top.
+- The settings and icon rail match the original's icons, widths and corner radius more closely.
+
+Known issues in v0.4.1:
+
+- Lengths for big libraries arrive a few files at a time, so the list can show `--:--` for a
+  while after the scan. At most 500 files are asked per scan.
+- A file that libVLC cannot read in 5 seconds shows no length, and that one probe is left running
+  in the background until it returns.
+- The resume jump is checked on the CI runner only, with a 4-second test clip. Long films and
+  files without a usable seek point may land a little away from the saved place.
+- The Arabic interface (right-to-left) is not in this release. The interface is English.
+- Pixel fidelity is still not exact: the video behind the settings panel and some text differ.
 
 New in v0.4.0:
 
