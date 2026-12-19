@@ -20,10 +20,21 @@ Vela Player author (Stan Otermans) or Juxtopposed. "VLC" is a trademark of Video
 - If something goes wrong, the program writes `vela-player.log` next to `vela-player.exe`
   (or in `%LOCALAPPDATA%\VelaPlayer` when that folder is read-only) and shows a message box.
 
-## Status (v0.3.3, early)
+## Status (v0.4.0, early)
 
 Built and self-tested only on a GitHub Actions Windows runner, not on a real Windows PC.
-v0.2.0 and v0.2.1 are superseded by v0.3.3. v0.3.2 never shipped.
+v0.2.0 and v0.2.1 are superseded by v0.4.0. v0.3.2 never shipped.
+
+New in v0.4.0:
+
+- Add folder opens a folder picker. The folder is scanned on a background thread (sub-folders
+  included, hidden files and links skipped). The screen stays responsive during the scan.
+- MP4 and MOV lengths are read from the file header in the background and cached.
+  Other formats show no length yet.
+- Settings are saved as JSON in `%LOCALAPPDATA%\VelaPlayer\config.json`: library folders,
+  theme, volume, playback speed, equalizer, and the last file and position. A file that cannot
+  be read is kept as `config.json.broken` and the defaults are used.
+- The equalizer sliders change the sound through libVLC and are saved.
 
 What works on the CI runner:
 
@@ -50,9 +61,12 @@ Not verified:
 
 Not done yet or partial:
 
-- Library folder scanning is partial (demo items are shown when no folder is set).
+- Lengths are read only for MP4 and MOV files. Other formats show no length.
+- Playback does not resume the last file at startup yet. The last file and position are saved
+  but not used.
+- The equalizer is tested only for the saved values and the sliders. Its sound has not been
+  listened to on a real PC.
 - Player quick settings panel (video, audio, subtitles) is not built.
-- Settings persistence is partial.
 - Fullscreen behaviour and the custom title-bar drag are not verified.
 - Arabic interface (TODO; the interface is English only for now).
 - Everything in the original feature list that is not listed here (DVD, MIDI,
