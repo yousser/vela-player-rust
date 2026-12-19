@@ -10,8 +10,11 @@
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
 use std::ptr;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 use crate::{diag, winapi};
 use slint::{Rgba8Pixel, SharedPixelBuffer};
@@ -268,10 +271,64 @@ impl Drop for Instance {
     }
 }
 
+/// Playback values that the UI thread reads. The control thread refreshes them, so the UI
+/// never waits for libVLC.
+#[derive(Default)]
+struct Cache {
+    time: AtomicI64,
+    length: AtomicI64,
+    state: AtomicI32,
+    playing: AtomicBool,
+    error: Mutex<Option<String>>,
+}
+
+/// A libVLC call queued for the control thread. It gets the player pointer.
+type Job = Box<dyn FnOnce(*mut c_void) + Send>;
+
+/// How often the control thread refreshes the cached playback values.
+const POLL: Duration = Duration::from_millis(50);
+
 pub struct Player {
     mp: *mut c_void,
     slot: Shared,
     raw_slot: *mut Shared,
+    cache: Arc<Cache>,
+    jobs: Option<Sender<Job>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+fn set_error(cache: &Cache, text: &str) {
+    if let Ok(mut e) = cache.error.lock() {
+        *e = Some(text.to_string());
+    }
+}
+
+/// Runs on the control thread. Every libVLC call that can block (set media, play, pause,
+/// seek, stop, release) happens here, never on the UI thread.
+fn control_thread(mp: usize, cache: Arc<Cache>, jobs: Receiver<Job>) {
+    let mp = mp as *mut c_void;
+    loop {
+        match jobs.recv_timeout(POLL) {
+            Ok(job) => job(mp),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        poll(mp, &cache);
+    }
+    // The player is dropped: stop it here, where the blocking happens.
+    unsafe {
+        (api().libvlc_media_player_stop)(mp);
+        (api().libvlc_media_player_release)(mp);
+    }
+}
+
+fn poll(mp: *mut c_void, cache: &Cache) {
+    unsafe {
+        cache.time.store((api().libvlc_media_player_get_time)(mp), Ordering::Relaxed);
+        cache.length.store((api().libvlc_media_player_get_length)(mp), Ordering::Relaxed);
+        cache.state.store((api().libvlc_media_player_get_state)(mp), Ordering::Relaxed);
+        cache.playing.store((api().libvlc_media_player_is_playing)(mp) != 0, Ordering::Relaxed);
+    }
 }
 
 impl Player {
@@ -289,71 +346,104 @@ impl Player {
             (api().libvlc_video_set_callbacks)(mp, Some(vmem_lock), Some(vmem_unlock), Some(vmem_display), raw_slot as *mut c_void);
             (api().libvlc_audio_set_volume)(mp, vol.clamp(0, 200));
         }
-        Ok(Player { mp, slot, raw_slot })
+        let cache = Arc::new(Cache::default());
+        let (tx, rx) = mpsc::channel::<Job>();
+        let (thread_cache, addr) = (cache.clone(), mp as usize);
+        let thread = std::thread::Builder::new()
+            .name("vlc-control".into())
+            .spawn(move || control_thread(addr, thread_cache, rx))
+            .map_err(|_| "libVLC could not start its control thread.".to_string())?;
+        Ok(Player { mp, slot, raw_slot, cache, jobs: Some(tx), thread: Some(thread) })
     }
 
-    pub fn open(&mut self, inst: &Instance, path: &Path) -> Result<(), String> {
+    /// Queues a libVLC call for the control thread. Returns at once.
+    fn send(&self, job: impl FnOnce(*mut c_void) + Send + 'static) {
+        if let Some(tx) = self.jobs.as_ref() {
+            let job: Job = Box::new(job);
+            let _ = tx.send(job);
+        }
+    }
+
+    /// Starts a file. The media is created here (quick); setting it and starting playback
+    /// happen on the control thread. A playback failure is reported through `take_error`.
+    pub fn open(&self, inst: &Instance, path: &Path) -> Result<(), String> {
         let cpath = CString::new(path.to_string_lossy().as_bytes()).map_err(|_| "This file name cannot be used.".to_string())?;
         let media = unsafe { (api().libvlc_media_new_path)(inst.raw, cpath.as_ptr()) };
         if media.is_null() {
             diag::log(&format!("libvlc_media_new_path failed for a file: {}", last_vlc_error()));
             return Err("This file could not be opened.".into());
         }
-        unsafe {
-            (api().libvlc_media_player_set_media)(self.mp, media);
-            (api().libvlc_media_release)(media);
-            if (api().libvlc_media_player_play)(self.mp) != 0 {
-                diag::log(&format!("libvlc_media_player_play failed: {}", last_vlc_error()));
-                return Err("Playback could not start for this file.".into());
-            }
+        if let Ok(mut e) = self.cache.error.lock() {
+            *e = None;
         }
+        // Until the control thread reports the new state, the clip counts as not yet playing.
+        self.cache.state.store(0, Ordering::Relaxed);
+        let cache = self.cache.clone();
+        let media = media as usize;
+        self.send(move |mp| unsafe {
+            let media = media as *mut c_void;
+            (api().libvlc_media_player_set_media)(mp, media);
+            (api().libvlc_media_release)(media);
+            if (api().libvlc_media_player_play)(mp) != 0 {
+                diag::log(&format!("libvlc_media_player_play failed: {}", last_vlc_error()));
+                set_error(&cache, "Playback could not start for this file.");
+            }
+        });
         Ok(())
     }
 
+    /// The playback error reported by the control thread since the last call, if any.
+    pub fn take_error(&self) -> Option<String> {
+        self.cache.error.lock().ok().and_then(|mut e| e.take())
+    }
+
     pub fn toggle_pause(&self) {
-        unsafe {
-            if (api().libvlc_media_player_is_playing)(self.mp) != 0 {
-                (api().libvlc_media_player_set_pause)(self.mp, 1);
-            } else {
-                (api().libvlc_media_player_set_pause)(self.mp, 0);
-            }
-        }
+        self.send(|mp| unsafe {
+            let playing = (api().libvlc_media_player_is_playing)(mp) != 0;
+            (api().libvlc_media_player_set_pause)(mp, playing as c_int);
+        });
     }
 
     pub fn is_playing(&self) -> bool {
-        unsafe { (api().libvlc_media_player_is_playing)(self.mp) != 0 }
+        self.cache.playing.load(Ordering::Relaxed)
     }
 
     pub fn state(&self) -> c_int {
-        unsafe { (api().libvlc_media_player_get_state)(self.mp) }
+        self.cache.state.load(Ordering::Relaxed)
     }
 
     pub fn time_ms(&self) -> i64 {
-        unsafe { (api().libvlc_media_player_get_time)(self.mp) }
+        self.cache.time.load(Ordering::Relaxed)
     }
 
     pub fn length_ms(&self) -> i64 {
-        unsafe { (api().libvlc_media_player_get_length)(self.mp) }
+        self.cache.length.load(Ordering::Relaxed)
     }
 
     pub fn seek_fraction(&self, f: f32) {
-        unsafe { (api().libvlc_media_player_set_position)(self.mp, f.clamp(0.0, 1.0)) };
+        let f = f.clamp(0.0, 1.0);
+        self.send(move |mp| unsafe { (api().libvlc_media_player_set_position)(mp, f) });
     }
 
     pub fn seek_ms(&self, ms: i64) {
-        unsafe { (api().libvlc_media_player_set_time)(self.mp, ms.max(0)) };
+        let ms = ms.max(0);
+        self.send(move |mp| unsafe { (api().libvlc_media_player_set_time)(mp, ms) });
     }
 
     pub fn set_volume(&self, vol: i32) {
-        unsafe { (api().libvlc_audio_set_volume)(self.mp, vol.clamp(0, 200)) };
+        let vol = vol.clamp(0, 200);
+        self.send(move |mp| unsafe { (api().libvlc_audio_set_volume)(mp, vol) });
     }
 
     pub fn set_mute(&self, mute: bool) {
-        unsafe { (api().libvlc_audio_set_mute)(self.mp, mute as c_int) };
+        let mute = mute as c_int;
+        self.send(move |mp| unsafe { (api().libvlc_audio_set_mute)(mp, mute) });
     }
 
     pub fn set_rate(&self, rate: f32) {
-        unsafe { (api().libvlc_media_player_set_rate)(self.mp, rate) };
+        self.send(move |mp| unsafe {
+            (api().libvlc_media_player_set_rate)(mp, rate);
+        });
     }
 
     pub fn audio_tracks(&self) -> Vec<(i32, String)> {
@@ -367,28 +457,36 @@ impl Player {
     }
 
     pub fn set_audio_track(&self, id: i32) {
-        unsafe { (api().libvlc_audio_set_track)(self.mp, id) };
+        self.send(move |mp| unsafe {
+            (api().libvlc_audio_set_track)(mp, id);
+        });
     }
 
     pub fn set_subtitle(&self, id: i32) {
-        unsafe { (api().libvlc_video_set_spu)(self.mp, id) };
+        self.send(move |mp| unsafe {
+            (api().libvlc_video_set_spu)(mp, id);
+        });
     }
 
     pub fn frame_count(&self) -> u64 {
         self.slot.lock().unwrap_or_else(|e| e.into_inner()).frames
     }
 
-    /// Returns the newest frame as RGBA bytes, if one arrived since the last call.
-    /// Copies the newest displayed frame into an RGBA buffer for Slint, in one pass.
-    /// libVLC gives BGRA, so red and blue are swapped while copying.
+    /// Returns the newest frame as RGBA pixels, if one arrived since the last call.
+    /// The lock is held only for a copy of the bytes; the colour swap runs after it is released,
+    /// so libVLC's display thread never waits for the conversion. libVLC gives BGRA, so red and
+    /// blue are swapped while converting.
     pub fn take_frame(&self) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
-        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
-        if !slot.fresh {
-            return None;
-        }
-        slot.fresh = false;
-        let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(slot.width, slot.height);
-        for (dst, src) in buf.make_mut_slice().iter_mut().zip(slot.front.chunks_exact(4)) {
+        let (w, h, bgra) = {
+            let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            if !slot.fresh {
+                return None;
+            }
+            slot.fresh = false;
+            (slot.width, slot.height, slot.front.clone())
+        };
+        let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(w, h);
+        for (dst, src) in buf.make_mut_slice().iter_mut().zip(bgra.chunks_exact(4)) {
             *dst = Rgba8Pixel { r: src[2], g: src[1], b: src[0], a: src[3] };
         }
         Some(buf)
@@ -416,11 +514,13 @@ fn collect_tracks(list: *mut TrackDescription) -> Vec<(i32, String)> {
 
 impl Drop for Player {
     fn drop(&mut self) {
-        unsafe {
-            ACTIVE_SLOT.store(ptr::null_mut(), Ordering::SeqCst);
-            (api().libvlc_media_player_stop)(self.mp);
-            (api().libvlc_media_player_release)(self.mp);
-            drop(Box::from_raw(self.raw_slot));
+        ACTIVE_SLOT.store(ptr::null_mut(), Ordering::SeqCst);
+        // Dropping the sender ends the control thread, which stops and releases the player.
+        self.jobs.take();
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
         }
+        // SAFETY: the display callbacks that use this pointer have stopped with the player.
+        unsafe { drop(Box::from_raw(self.raw_slot)) };
     }
 }

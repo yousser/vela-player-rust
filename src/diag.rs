@@ -1,8 +1,12 @@
-//! Error log and failure dialogs. Release builds have no console window, so
-//! problems go to vela-player.log (next to the program, or in
-//! %LOCALAPPDATA%\VelaPlayer when that folder is read-only) and, for failures
-//! the member must see, to a message box.
+//! Error log, failure dialogs and the UI heartbeat. Release builds have no console window, so
+//! problems go to vela-player.log (next to the program, or in %LOCALAPPDATA%\VelaPlayer when that
+//! folder is read-only) and, for failures the member must see, to a message box.
+//!
+//! The heartbeat is ticked by the UI timer. The log records the largest gap between two ticks
+//! (window moves and resizes are not counted, the UI is paused by Windows then), every move or
+//! resize loop, and the last 30 log lines whenever a stall is reported.
 
+use std::collections::VecDeque;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -14,6 +18,24 @@ use crate::winapi;
 static LOG_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
 /// Set by the headless checks: a message box would wait for a click on the CI runner.
 static QUIET: AtomicBool = AtomicBool::new(false);
+/// The last log lines, written out with a stall report.
+static RECENT: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+const RECENT_LINES: usize = 30;
+
+/// Start-up time of the program. All times in the heartbeat are milliseconds from it.
+static START: OnceLock<Instant> = OnceLock::new();
+/// When the UI last ticked.
+static LAST_BEAT_MS: AtomicU64 = AtomicU64::new(0);
+/// Set by the first tick. The gap is measured from the second tick on.
+static BEAT_SEEN: AtomicBool = AtomicBool::new(false);
+/// Largest gap between two UI ticks, outside window moves and resizes.
+static MAX_GAP_MS: AtomicU64 = AtomicU64::new(0);
+/// True while Windows runs a move or resize loop. The UI is paused then, which is not a stall.
+static MODAL: AtomicBool = AtomicBool::new(false);
+/// How many move or resize loops have run.
+static MODAL_LOOPS: AtomicU64 = AtomicU64::new(0);
+/// The last start-up or playback step, so a stall report says where it happened.
+static STAGE: Mutex<String> = Mutex::new(String::new());
 
 pub fn set_quiet(on: bool) {
     QUIET.store(on, Ordering::SeqCst);
@@ -37,8 +59,8 @@ pub fn init() {
     log(&format!("Vela Player {} starting", env!("CARGO_PKG_VERSION")));
 }
 
-/// Appends one line to the log. Logging never fails the program.
-pub fn log(line: &str) {
+/// Writes one line to the log file. Logging never fails the program.
+fn write_line(line: &str) {
     let Some(Some(path)) = LOG_PATH.get() else {
         return;
     };
@@ -48,6 +70,26 @@ pub fn log(line: &str) {
         .unwrap_or(0);
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(f, "[{secs}] {line}");
+    }
+}
+
+/// Appends one line to the log and remembers it for the stall report.
+pub fn log(line: &str) {
+    write_line(line);
+    if let Ok(mut recent) = RECENT.lock() {
+        if recent.len() == RECENT_LINES {
+            recent.pop_front();
+        }
+        recent.push_back(line.to_string());
+    }
+}
+
+/// Writes the last 30 log lines, under a heading.
+fn dump_recent(reason: &str) {
+    write_line(&format!("last {RECENT_LINES} log lines ({reason}):"));
+    let lines: Vec<String> = RECENT.lock().map(|r| r.iter().cloned().collect::<Vec<String>>()).unwrap_or_default();
+    for line in lines {
+        write_line(&format!("  {line}"));
     }
 }
 
@@ -89,19 +131,50 @@ pub fn install_panic_hook() {
     }));
 }
 
-/// Milliseconds since start-up of the last UI heartbeat (see `heartbeat`).
-static LAST_BEAT_MS: AtomicU64 = AtomicU64::new(0);
-/// The last start-up or playback step, so a stall report says where it happened.
-static STAGE: Mutex<String> = Mutex::new(String::new());
-static START: OnceLock<Instant> = OnceLock::new();
-
 fn now_ms() -> u64 {
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
 /// Called from the UI timer every tick. Stops being called when the UI thread is stuck.
 pub fn heartbeat() {
-    LAST_BEAT_MS.store(now_ms(), Ordering::SeqCst);
+    let now = now_ms();
+    let prev = LAST_BEAT_MS.swap(now, Ordering::SeqCst);
+    let seen_before = BEAT_SEEN.swap(true, Ordering::SeqCst);
+    if seen_before && !MODAL.load(Ordering::SeqCst) {
+        MAX_GAP_MS.fetch_max(now.saturating_sub(prev), Ordering::SeqCst);
+    }
+}
+
+/// Called when a window move or resize loop starts (WM_ENTERSIZEMOVE) and when it ends.
+pub fn set_modal(on: bool) {
+    MODAL.store(on, Ordering::SeqCst);
+    if on {
+        MODAL_LOOPS.fetch_add(1, Ordering::SeqCst);
+        log("window move or resize started (the UI is paused until it ends)");
+    } else {
+        // The pause does not count as a stall, so the watchdog and the gap start again from here.
+        LAST_BEAT_MS.store(now_ms(), Ordering::SeqCst);
+        log("window move or resize ended");
+    }
+}
+
+pub fn in_modal() -> bool {
+    MODAL.load(Ordering::SeqCst)
+}
+
+/// Largest UI gap in milliseconds, outside window moves and resizes.
+pub fn max_gap_ms() -> u64 {
+    MAX_GAP_MS.load(Ordering::SeqCst)
+}
+
+/// Writes the largest UI gap, the number of move and resize loops and the last log lines.
+pub fn summary(reason: &str) {
+    log(&format!(
+        "{reason}: max UI gap {} ms outside window moves and resizes, {} move or resize loops",
+        max_gap_ms(),
+        MODAL_LOOPS.load(Ordering::SeqCst)
+    ));
+    dump_recent(reason);
 }
 
 /// Records a step (window shown, file opened, and so on) and writes it to the log.
@@ -114,16 +187,20 @@ pub fn stage(text: &str) {
 
 /// Background thread that logs when the UI thread has not ticked for 5 seconds.
 pub fn start_watchdog() {
-    heartbeat();
+    LAST_BEAT_MS.store(now_ms(), Ordering::SeqCst);
     let _ = std::thread::Builder::new().name("watchdog".into()).spawn(|| {
         let mut stalled = false;
         loop {
             std::thread::sleep(Duration::from_secs(1));
+            if MODAL.load(Ordering::SeqCst) {
+                continue;
+            }
             let gap = now_ms().saturating_sub(LAST_BEAT_MS.load(Ordering::SeqCst));
             if gap > 5000 && !stalled {
                 stalled = true;
                 let stage = STAGE.lock().map(|s| s.clone()).unwrap_or_default();
                 log(&format!("UI stalled for {} s, last step: {stage}", gap / 1000));
+                dump_recent("before the stall");
             } else if gap <= 1000 && stalled {
                 stalled = false;
                 log("UI responsive again");

@@ -68,6 +68,9 @@ fn selftest(file: Option<&str>) -> i32 {
 /// `--selftest-window [file]`: runs the real window (software renderer) for about two
 /// seconds. The file goes through the same path as the Open button and double-click,
 /// and video frames must reach the window. Exit 0 means it worked.
+/// A UI gap longer than this (ms) fails the window check. Window moves are excluded.
+const STALL_LIMIT_MS: u64 = 1000;
+
 fn selftest_window(file: Option<&str>) -> i32 {
     CHECK.store(true, Ordering::SeqCst);
     diag::start_watchdog();
@@ -94,11 +97,42 @@ fn selftest_window(file: Option<&str>) -> i32 {
     }
     let code = Rc::new(Cell::new(0));
     let finish = Timer::default();
+    // Stress: 200 native window moves and resizes while the video plays. Each move is a
+    // synchronous Windows call on this thread, so the heartbeat must keep ticking through them.
+    let stress = Timer::default();
+    let moves_done = Rc::new(Cell::new(0u32));
     {
-        let (a, u, c) = (app.clone(), ui.as_weak(), code.clone());
+        let (weak, n) = (ui.as_weak(), moves_done.clone());
+        stress.start(TimerMode::Repeated, Duration::from_millis(5), move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let Some(hwnd) = hwnd_of(&ui) else { return };
+            let k = n.get();
+            if k >= 200 {
+                return;
+            }
+            n.set(k + 1);
+            let (x, y) = if k % 2 == 0 { (120, 90) } else { (220, 140) };
+            let (w, h) = if k % 4 < 2 { (1200, 700) } else { (1100, 640) };
+            if !winapi::move_window(hwnd, x, y, w, h) {
+                diag::log("stress: a window move failed");
+            }
+            if k == 199 {
+                diag::log("stress: 200 window moves and resizes done");
+            }
+        });
+    }
+    {
+        let (a, u, c, n) = (app.clone(), ui.as_weak(), code.clone(), moves_done.clone());
         finish.start(TimerMode::SingleShot, Duration::from_secs(2), move || {
             let status = u.upgrade().map(|ui| ui.get_status().to_string()).unwrap_or_default();
-            let (result, text) = window_report(&a.borrow(), &status);
+            let (mut result, mut text) = window_report(&a.borrow(), &status);
+            let gap = diag::max_gap_ms();
+            diag::summary("selftest window");
+            text.push_str(&format!(" | window moves {} | max UI gap {} ms", n.get(), gap));
+            if gap > STALL_LIMIT_MS && result == 0 {
+                result = 7;
+                text.push_str(" | UI gap too long");
+            }
             say(format_args!("{text}"));
             c.set(result);
             let _ = slint::quit_event_loop();
@@ -109,6 +143,7 @@ fn selftest_window(file: Option<&str>) -> i32 {
         return 2;
     }
     drop(finish);
+    drop(stress);
     code.get()
 }
 
@@ -385,6 +420,7 @@ fn window_hooks(ui: &MainWindow, app: &Rc<RefCell<App>>) {
         }
         if let Some(hwnd) = hwnd_of(ui) {
             winapi::set_window_icon(hwnd);
+            winapi::install_frameless(hwnd);
         }
         ui.window().on_winit_window_event(|_, event| {
             if let winit::event::WindowEvent::DroppedFile(p) = event {
@@ -394,6 +430,7 @@ fn window_hooks(ui: &MainWindow, app: &Rc<RefCell<App>>) {
         });
         HOOKED.with(|h| h.set(true));
     }
+    winapi::set_metrics(ui.window().scale_factor(), ui.get_fullscreen());
     let dropped = DROPPED.with(|d| std::mem::take(&mut *d.borrow_mut()));
     if dropped.is_empty() {
         return;
@@ -478,18 +515,8 @@ fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
         }
     });
 
-    // Frameless window: the title bar and the edges do what the system frame would do.
-    let weak = ui.as_weak();
-    ui.on_start_drag(move || {
-        if let Some(ui) = weak.upgrade() {
-            ui.window().with_winit_window(|w| {
-                if w.is_maximized() {
-                    w.set_maximized(false);
-                }
-                let _ = w.drag_window();
-            });
-        }
-    });
+    // The title bar and the window edges are handled natively (see winapi::install_frameless),
+    // so there are no drag or resize callbacks here.
     let weak = ui.as_weak();
     ui.on_toggle_maximize(move || {
         if let Some(ui) = weak.upgrade() {
@@ -502,26 +529,6 @@ fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
             ui.window().with_winit_window(|w| w.set_minimized(true));
         }
     });
-    let weak = ui.as_weak();
-    ui.on_resize_window(move |dir| {
-        use winit::window::ResizeDirection as D;
-        let d = match dir {
-            0 => D::North,
-            1 => D::South,
-            2 => D::East,
-            3 => D::West,
-            4 => D::NorthEast,
-            5 => D::NorthWest,
-            6 => D::SouthEast,
-            _ => D::SouthWest,
-        };
-        if let Some(ui) = weak.upgrade() {
-            ui.window().with_winit_window(|w| {
-                let _ = w.drag_resize_window(d);
-            });
-        }
-    });
-
     let weak = ui.as_weak();
     ui.on_toggle_fullscreen(move || {
         if let Some(ui) = weak.upgrade() {
