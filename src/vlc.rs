@@ -21,6 +21,10 @@ use slint::{Rgba8Pixel, SharedPixelBuffer};
 
 pub const STATE_ENDED: c_int = 6;
 pub const STATE_ERROR: c_int = 7;
+const STATE_PLAYING: c_int = 3;
+const STATE_PAUSED: c_int = 4;
+/// Polls (50 ms each) the control thread spends on a resume before it gives up.
+const RESUME_POLLS: i32 = 40;
 
 #[repr(C)]
 pub struct TrackDescription {
@@ -363,6 +367,9 @@ struct Cache {
     state: AtomicI32,
     playing: AtomicBool,
     error: Mutex<Option<String>>,
+    /// A position to jump to once the clip is running, paused. -1 when there is none.
+    resume_ms: AtomicI64,
+    resume_polls: AtomicI32,
 }
 
 /// A libVLC call queued for the control thread. It gets the player pointer.
@@ -409,8 +416,30 @@ fn poll(mp: *mut c_void, cache: &Cache) {
     unsafe {
         cache.time.store((api().libvlc_media_player_get_time)(mp), Ordering::Relaxed);
         cache.length.store((api().libvlc_media_player_get_length)(mp), Ordering::Relaxed);
-        cache.state.store((api().libvlc_media_player_get_state)(mp), Ordering::Relaxed);
+        let state = (api().libvlc_media_player_get_state)(mp);
+        cache.state.store(state, Ordering::Relaxed);
         cache.playing.store((api().libvlc_media_player_is_playing)(mp) != 0, Ordering::Relaxed);
+        let target = cache.resume_ms.load(Ordering::Relaxed);
+        if target >= 0 && (state == STATE_PLAYING || state == STATE_PAUSED) {
+            resume_step(mp, cache, target);
+        }
+    }
+}
+
+/// Once the clip runs, pause it and jump to the saved position. A seek can be ignored while
+/// the stream is still starting, so the jump is repeated (every 200 ms) until it lands or the
+/// attempts run out.
+///
+/// # Safety
+/// `mp` must be a live player; the caller is the control thread.
+unsafe fn resume_step(mp: *mut c_void, cache: &Cache, target: i64) {
+    let polls = cache.resume_polls.fetch_add(1, Ordering::Relaxed);
+    (api().libvlc_media_player_set_pause)(mp, 1);
+    let now = (api().libvlc_media_player_get_time)(mp);
+    if (polls > 0 && (now - target).abs() <= 1000) || polls >= RESUME_POLLS {
+        cache.resume_ms.store(-1, Ordering::Relaxed);
+    } else if polls % 4 == 0 {
+        (api().libvlc_media_player_set_time)(mp, target);
     }
 }
 
@@ -450,6 +479,15 @@ impl Player {
     /// Starts a file. The media is created here (quick); setting it and starting playback
     /// happen on the control thread. A playback failure is reported through `take_error`.
     pub fn open(&self, inst: &Instance, path: &Path) -> Result<(), String> {
+        self.open_inner(inst, path, -1)
+    }
+
+    /// Starts a file paused at `ms`. The clip is paused as soon as it runs, then moved there.
+    pub fn open_paused_at(&self, inst: &Instance, path: &Path, ms: i64) -> Result<(), String> {
+        self.open_inner(inst, path, ms.max(0))
+    }
+
+    fn open_inner(&self, inst: &Instance, path: &Path, resume: i64) -> Result<(), String> {
         let cpath = CString::new(path.to_string_lossy().as_bytes()).map_err(|_| "This file name cannot be used.".to_string())?;
         let media = unsafe { (api().libvlc_media_new_path)(inst.raw, cpath.as_ptr()) };
         if media.is_null() {
@@ -461,6 +499,8 @@ impl Player {
         }
         // Until the control thread reports the new state, the clip counts as not yet playing.
         self.cache.state.store(0, Ordering::Relaxed);
+        self.cache.resume_polls.store(0, Ordering::Relaxed);
+        self.cache.resume_ms.store(resume, Ordering::Relaxed);
         let cache = self.cache.clone();
         let media = media as usize;
         self.send(move |mp| unsafe {
@@ -501,6 +541,12 @@ impl Player {
 
     pub fn length_ms(&self) -> i64 {
         self.cache.length.load(Ordering::Relaxed)
+    }
+
+    /// The saved position a paused resume is still moving to, if it has not landed yet.
+    pub fn pending_resume_ms(&self) -> Option<i64> {
+        let ms = self.cache.resume_ms.load(Ordering::Relaxed);
+        (ms >= 0).then_some(ms)
     }
 
     pub fn seek_fraction(&self, f: f32) {

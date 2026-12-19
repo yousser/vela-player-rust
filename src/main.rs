@@ -812,6 +812,57 @@ fn ui_cases() -> Vec<UiCase> {
             quits: false,
         },
         UiCase {
+            name: "Resume: start-up rules pick the saved place",
+            act: |_: &MainWindow, _: &Rc<RefCell<App>>| 0,
+            check: |_: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                let lib = TEST_FOLDER.get().cloned().unwrap_or_default();
+                let real = lib.join("Scan Test.mp4");
+                let mut cfg = config::Config::default();
+                cfg.last_file = Some(real.display().to_string());
+                cfg.last_pos_ms = 12_000;
+                let mid = resume_target(&cfg, |p| p.is_file()) == Some((real.clone(), 12_000));
+                cfg.last_pos_ms = 3_000;
+                let early = resume_target(&cfg, |p| p.is_file()).is_none();
+                cfg.last_pos_ms = 12_000;
+                cfg.last_file = Some(lib.join("gone.mp4").display().to_string());
+                let missing = resume_target(&cfg, |p| p.is_file()).is_none();
+                cfg.last_file = Some(real.display().to_string());
+                cfg.last_pos_ms = 16_000;
+                cfg.durations.insert(real.display().to_string(), 20_000);
+                let near_end = resume_target(&cfg, |p| p.is_file()).is_none();
+                if mid && early && missing && near_end {
+                    Ok("saved place kept, early, missing and near-end starts skipped".into())
+                } else {
+                    Err(format!("middle {mid}, early {early}, missing {missing}, near end {near_end}"))
+                }
+            },
+            wait_ms: 0,
+            quits: false,
+        },
+        UiCase {
+            name: "Resume: the clip opens paused at the saved place",
+            act: |ui: &MainWindow, a: &Rc<RefCell<App>>| {
+                let lib = TEST_FOLDER.get().cloned().unwrap_or_default();
+                a.borrow_mut().queue = vec![lib.join("Scan Test.mp4")];
+                play_at(ui, a, 0, Some(2500));
+                0
+            },
+            check: |_: &MainWindow, a: &Rc<RefCell<App>>, _: i64| {
+                let app = a.borrow();
+                let Some(p) = app.player.as_ref() else {
+                    return Err("no player was created".into());
+                };
+                let (t, playing, pending) = (p.time_ms(), p.is_playing(), p.pending_resume_ms());
+                if !playing && pending.is_none() && (t - 2500).abs() <= 1000 {
+                    Ok(format!("paused at {t} ms"))
+                } else {
+                    Err(format!("playing {playing}, at {t} ms, still moving to {pending:?}"))
+                }
+            },
+            wait_ms: 3000,
+            quits: false,
+        },
+        UiCase {
             name: "Title bar: close button quits",
             act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
                 click(ui, at::TITLE_CLOSE);
@@ -1275,6 +1326,12 @@ fn open_paths(ui: &MainWindow, app: &Rc<RefCell<App>>, picked: Vec<PathBuf>) {
 }
 
 fn play_index(ui: &MainWindow, app: &Rc<RefCell<App>>, idx: usize) {
+    play_at(ui, app, idx, None);
+}
+
+/// Plays queue item `idx`. With `resume`, the file opens paused at that position and the
+/// window stays on the library, so the start-up resume does not jump into the player.
+fn play_at(ui: &MainWindow, app: &Rc<RefCell<App>>, idx: usize, resume: Option<i64>) {
     let mut a = app.borrow_mut();
     let Some(path) = a.queue.get(idx).cloned() else {
         return;
@@ -1307,7 +1364,10 @@ fn play_index(ui: &MainWindow, app: &Rc<RefCell<App>>, idx: usize) {
             }
         }
     }
-    let result = a.player.as_mut().map(|p| p.open(&inst, &path));
+    let result = a.player.as_mut().map(|p| match resume {
+        Some(ms) => p.open_paused_at(&inst, &path, ms),
+        None => p.open(&inst, &path),
+    });
     let eq = a.cfg.eq.clone();
     if let Some(p) = a.player.as_ref() {
         p.set_rate(rate);
@@ -1318,7 +1378,9 @@ fn play_index(ui: &MainWindow, app: &Rc<RefCell<App>>, idx: usize) {
         Some(Ok(())) => {
             ui.set_now_title(SharedString::from(library::title_of(&path).as_str()));
             ui.set_current(idx as i32);
-            ui.set_view(1);
+            if resume.is_none() {
+                ui.set_view(1);
+            }
             ui.set_status(SharedString::default());
         }
         Some(Err(e)) => {
@@ -1433,7 +1495,8 @@ fn save(app: &Rc<RefCell<App>>) {
     if let (Some(p), false) = (a.player.as_ref(), a.demo) {
         if let Some(file) = a.queue.get(a.qpos) {
             cfg.last_file = Some(file.display().to_string());
-            cfg.last_pos_ms = p.time_ms().max(0);
+            // A resume still moving to its saved place keeps that place, not the start.
+            cfg.last_pos_ms = p.pending_resume_ms().unwrap_or_else(|| p.time_ms().max(0));
         }
     }
     if let Err(e) = config::save(&cfg) {
@@ -1821,6 +1884,29 @@ fn run(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
 }
 
 /// The normal program: the library window, with any files given on the command line queued.
+/// Start positions at or below this are not worth resuming; so are ones this close to the end.
+const RESUME_MIN_MS: i64 = 5000;
+const RESUME_END_MARGIN_MS: i64 = 5000;
+
+/// The file and position to pick up at start-up, if the last session left one. A file that is
+/// no longer there is skipped without a message.
+fn resume_target(cfg: &config::Config, exists: impl Fn(&Path) -> bool) -> Option<(PathBuf, i64)> {
+    let file = PathBuf::from(cfg.last_file.as_ref()?);
+    if !exists(&file) {
+        return None;
+    }
+    let pos = cfg.last_pos_ms;
+    if pos <= RESUME_MIN_MS {
+        return None;
+    }
+    if let Some(len) = cfg.durations.get(&file.display().to_string()) {
+        if *len > 0 && pos >= len - RESUME_END_MARGIN_MS {
+            return None;
+        }
+    }
+    Some((file, pos))
+}
+
 fn gui(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let demo = args.iter().any(|a| a == "--demo");
     let files: Vec<PathBuf> = args[1..].iter().filter(|a| !a.starts_with("--")).map(PathBuf::from).collect();
@@ -1847,6 +1933,7 @@ fn gui(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     ui.set_volume(volume);
 
     let folders = cfg.library_folders.clone();
+    let resume = if files.is_empty() && !demo { resume_target(&cfg, |p| p.is_file()) } else { None };
     show_eq(&ui, &cfg.eq);
     let app = new_app(cfg, Vec::new(), demo);
     wire(&ui, &app);
@@ -1871,6 +1958,9 @@ fn gui(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         if !files.is_empty() {
             a.borrow_mut().queue = files.clone();
             play_index(&ui, &a, 0);
+        } else if let Some((file, ms)) = resume.clone() {
+            a.borrow_mut().queue = vec![file];
+            play_at(&ui, &a, 0, Some(ms));
         }
     });
 
