@@ -276,17 +276,20 @@ component CropField inherits Rectangle {
 // Settings navigation row (36px high, centred on cy)
 component NavRow inherits Rectangle {
     in property <string> label;
+    in property <string> icon: "";
     in property <int> page: -1;
     in property <int> current: -1;
     in property <length> cy: 0px;
     callback picked();
-    x: 0px;
+    x: 10px;
     y: root.cy - 18px;
-    width: 231px;
+    width: 210px;
     height: 36px;
+    border-radius: 4px;
     background: root.page >= 0 && root.page == root.current ? Pal.panel2 : transparent;
+    Icon { x: 15px; y: 10px; width: 16px; height: 16px; commands: root.icon; stroke: root.page >= 0 && root.page == root.current ? Pal.text : Pal.muted; }
     Text {
-        x: 22px; width: parent.width - 30px; height: parent.height;
+        x: 40px; width: parent.width - 46px; height: parent.height;
         text: root.label;
         color: root.page >= 0 && root.page == root.current ? Pal.text : Pal.text2;
         font-size: 13px; vertical-alignment: center;
@@ -694,30 +697,30 @@ export component MainWindow inherits Window {
             Rectangle {
                 x: 0; y: 0; width: 231px; height: parent.height; background: Pal.bg2;
                 Rectangle {
-                    x: 8px; y: 15px; width: 210px; height: 26px; border-radius: 4px; background: Pal.panel2;
+                    x: 10px; y: 11px; width: 210px; height: 32px; border-radius: 4px; background: Pal.panel2;
                     Icon { x: 6px; y: 1px; commands: Ico.search; stroke: Pal.muted; }
                     Text { x: 28px; width: 170px; height: parent.height; text: "Search"; color: Pal.muted; font-size: 12px; vertical-alignment: center; }
                 }
                 Text { x: 22px; y: 65px; width: 150px; height: 18px; text: "App"; color: Pal.muted; font-size: 12px; vertical-alignment: center; }
-                NavRow { label: "General"; page: 0; current: root.nav-page; cy: 108px; picked => { root.settings-page = 0; } }
-                NavRow { label: "Interface"; cy: 144px; current: root.nav-page; }
-                NavRow { label: "Privacy"; cy: 180px; current: root.nav-page; }
-                NavRow { label: "Behaviour"; cy: 216px; current: root.nav-page; }
+                NavRow { label: "General"; icon: Ico.general; page: 0; current: root.nav-page; cy: 108px; picked => { root.settings-page = 0; } }
+                NavRow { label: "Interface"; icon: Ico.pointer; cy: 144px; current: root.nav-page; }
+                NavRow { label: "Privacy"; icon: Ico.shield; cy: 180px; current: root.nav-page; }
+                NavRow { label: "Behaviour"; icon: Ico.keyboard; cy: 216px; current: root.nav-page; }
                 Text { x: 22px; y: 245px; width: 150px; height: 18px; text: "Media"; color: Pal.muted; font-size: 12px; vertical-alignment: center; }
-                NavRow { label: "Playback"; cy: 286px; current: root.nav-page; }
-                NavRow { label: "Video"; page: 1; current: root.nav-page; cy: 322px; picked => { root.settings-page = 1; } }
-                NavRow { label: "Audio"; page: 2; current: root.nav-page; cy: 358px; picked => { root.settings-page = 2; } }
-                NavRow { label: "Subtitles"; page: 3; current: root.nav-page; cy: 394px; picked => { root.settings-page = 3; } }
-                NavRow { label: "Library"; cy: 430px; current: root.nav-page; }
+                NavRow { label: "Playback"; icon: Ico.playback; cy: 286px; current: root.nav-page; }
+                NavRow { label: "Video"; icon: Ico.video; page: 1; current: root.nav-page; cy: 322px; picked => { root.settings-page = 1; } }
+                NavRow { label: "Audio"; icon: Ico.audio; page: 2; current: root.nav-page; cy: 358px; picked => { root.settings-page = 2; } }
+                NavRow { label: "Subtitles"; icon: Ico.subtitle; page: 3; current: root.nav-page; cy: 394px; picked => { root.settings-page = 3; } }
+                NavRow { label: "Library"; icon: Ico.library; cy: 430px; current: root.nav-page; }
                 Text { x: 22px; y: 461px; width: 150px; height: 18px; text: "System"; color: Pal.muted; font-size: 12px; vertical-alignment: center; }
-                NavRow { label: "Network"; cy: 502px; current: root.nav-page; }
-                NavRow { label: "Performance"; cy: 538px; current: root.nav-page; }
-                NavRow { label: "Recording"; cy: 574px; current: root.nav-page; }
-                NavRow { label: "Extensions"; cy: 610px; current: root.nav-page; }
-                NavRow { label: "About"; page: 5; current: root.nav-page; cy: 646px; picked => { root.settings-page = 5; } }
+                NavRow { label: "Network"; icon: Ico.network; cy: 502px; current: root.nav-page; }
+                NavRow { label: "Performance"; icon: Ico.speed; cy: 538px; current: root.nav-page; }
+                NavRow { label: "Recording"; icon: Ico.record; cy: 574px; current: root.nav-page; }
+                NavRow { label: "Extensions"; icon: Ico.puzzle; cy: 610px; current: root.nav-page; }
+                NavRow { label: "About"; icon: Ico.info; page: 5; current: root.nav-page; cy: 646px; picked => { root.settings-page = 5; } }
             }
             // Page title
-            Text { x: 252px; y: 13px; width: 400px; height: 26px; text: root.settings-page == 0 ? "General" : root.settings-page == 5 ? "About" : root.nav-page == 2 ? "Audio standards" : "Not built yet"; color: Pal.text; font-size: 18px; vertical-alignment: center; }
+            Text { x: 252px; y: 13px; width: 400px; height: 26px; font-size: 16px; text: root.settings-page == 0 ? "General" : root.settings-page == 5 ? "About" : root.nav-page == 2 ? "Audio standards" : "Not built yet"; color: Pal.text; vertical-alignment: center; }
             if root.settings-page == 0: Rectangle {
                 x: 252px; y: 80px; width: 680px; height: 300px;
                 Text { x: 0; y: 0; text: "Theme"; color: Pal.text2; font-size: 13px; }
