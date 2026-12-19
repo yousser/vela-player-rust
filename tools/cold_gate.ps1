@@ -8,7 +8,8 @@
 # when the step passes. A failing case writes ::error and the step fails.
 param(
     [Parameter(Mandatory = $true)][string]$Zip,
-    [Parameter(Mandatory = $true)][string]$Clip
+    [Parameter(Mandatory = $true)][string]$Clip,
+    [string]$LogDir = (Join-Path $env:RUNNER_TEMP "cold-logs")
 )
 $ErrorActionPreference = "Stop"
 # Non-ASCII characters are written as code points so this script stays plain ASCII.
@@ -16,6 +17,7 @@ $folder = "Vela Cold Gate " + [char]0x00E9 + " " + [char]0x6D4B + [char]0x8BD5
 $base = Join-Path $env:RUNNER_TEMP $folder
 $cases = @("no plugin cache", "invalid plugin cache", "packaged plugin cache")
 $failed = 0
+New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 foreach ($case in $cases) {
     try {
         Remove-Item -Recurse -Force $base -ErrorAction SilentlyContinue
@@ -34,16 +36,22 @@ foreach ($case in $cases) {
         $outFile = Join-Path $env:RUNNER_TEMP "cold-$id.out.txt"
         $errFile = Join-Path $env:RUNNER_TEMP "cold-$id.err.txt"
         $exe = Join-Path $dir "vela-player.exe"
+        $appLog = Join-Path $dir "vela-player.log"
         $proc = Start-Process -FilePath $exe -ArgumentList @("--selftest-cold", $clipCopy) -Wait -PassThru -NoNewWindow `
             -RedirectStandardOutput $outFile -RedirectStandardError $errFile
         $text = ""
         if (Test-Path $outFile) { $text = Get-Content $outFile -Raw }
+        # Keep the app's own log for this case (uploaded by CI when the gate fails).
+        if (Test-Path $appLog) {
+            Copy-Item -Path $appLog -Destination (Join-Path $LogDir (($case -replace " ", "-") + ".log")) -Force
+        }
         $report = (($text -split "`n") | Where-Object { $_ -match "window|gap|FAIL|stall|self-test" } | Select-Object -Last 3) -join " / "
         Write-Output "::notice title=cold gate ($case)::exit $($proc.ExitCode): $report"
         if ($proc.ExitCode -ne 0) { throw "exit code $($proc.ExitCode): $report" }
         if ($text -notmatch "window played") { throw "the window did not report a played clip" }
     } catch {
         $failed++
+        if ($appLog -and (Test-Path $appLog)) { Copy-Item -Path $appLog -Destination (Join-Path $LogDir (($case -replace " ", "-") + ".log")) -Force -ErrorAction SilentlyContinue }
         $msg = ($_.Exception.Message -replace "[\r\n]+", " ")
         Write-Output "::error title=cold gate ($case)::$msg"
     }

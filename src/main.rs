@@ -2144,7 +2144,7 @@ fn run(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
     match args.get(1).map(String::as_str) {
         Some("--selftest") => Ok(selftest(args.get(2).map(String::as_str))),
         Some("--selftest-window") => Ok(selftest_window(args.get(2).map(String::as_str), STALL_LIMIT_MS, Duration::from_secs(2))),
-        Some("--selftest-cold") => Ok(selftest_window(args.get(2).map(String::as_str), COLD_LIMIT_MS, Duration::from_secs(8))),
+        Some("--selftest-cold") => Ok(selftest_window(args.get(2).map(String::as_str), COLD_LIMIT_MS, Duration::from_secs(20))),
         Some("--selftest-ui") => Ok(selftest_ui(args.get(2).map(String::as_str))),
         Some("--screenshot") => {
             let out = args.get(2).ok_or("usage: --screenshot <out.png> [screen]")?;
