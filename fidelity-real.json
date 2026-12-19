@@ -1,0 +1,8 @@
+{
+  "reference_client_px": [
+    1126,
+    720
+  ],
+  "mean_abs_diff": 1.45,
+  "percent_pixels_differ": 1.14
+}

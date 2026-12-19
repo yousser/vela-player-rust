@@ -1,0 +1,45 @@
+[
+  {
+    "screen": "library",
+    "mean_abs_diff": 9.14,
+    "pixels_differing_pct": 8.35,
+    "ssim": 0.84,
+    "size": "resized from 1126x720"
+  },
+  {
+    "screen": "player",
+    "mean_abs_diff": 48.79,
+    "pixels_differing_pct": 41.31,
+    "ssim": 0.4816,
+    "size": "resized from 1126x720",
+    "ssim_outside_video_stage": 0.7015
+  },
+  {
+    "screen": "onboarding",
+    "mean_abs_diff": 5.37,
+    "pixels_differing_pct": 2.49,
+    "ssim": 0.9328,
+    "size": "resized from 1126x720"
+  },
+  {
+    "screen": "settings",
+    "mean_abs_diff": 15.79,
+    "pixels_differing_pct": 17.9,
+    "ssim": 0.5839,
+    "size": "resized from 1126x720"
+  },
+  {
+    "screen": "equalizer",
+    "mean_abs_diff": 15.79,
+    "pixels_differing_pct": 17.9,
+    "ssim": 0.5839,
+    "size": "resized from 1126x720"
+  },
+  {
+    "screen": "light",
+    "mean_abs_diff": 22.32,
+    "pixels_differing_pct": 15.31,
+    "ssim": 0.8249,
+    "size": "resized from 1126x720"
+  }
+]
