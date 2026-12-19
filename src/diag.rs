@@ -203,21 +203,28 @@ pub fn stage(text: &str) {
     log(text);
 }
 
-/// Background thread that logs when the UI thread has not ticked for 5 seconds.
+/// Background thread. Logs the last step when the UI thread has not ticked for over 200 ms,
+/// and again when it has been stuck for 5 seconds.
 pub fn start_watchdog() {
     LAST_BEAT_MS.store(now_ms(), Ordering::SeqCst);
     let _ = std::thread::Builder::new().name("watchdog".into()).spawn(|| {
-        let mut stalled = false;
+        let (mut short_logged, mut stalled) = (false, false);
         loop {
-            std::thread::sleep(Duration::from_secs(1));
+            std::thread::sleep(Duration::from_millis(100));
             if MODAL.load(Ordering::SeqCst) {
                 continue;
             }
             let gap = now_ms().saturating_sub(LAST_BEAT_MS.load(Ordering::SeqCst));
+            let stage = || STAGE.lock().map(|s| s.clone()).unwrap_or_default();
+            if gap <= 200 {
+                short_logged = false;
+            } else if !short_logged {
+                short_logged = true;
+                log(&format!("UI stall over 200 ms ({gap} ms so far), last step: {}", stage()));
+            }
             if gap > 5000 && !stalled {
                 stalled = true;
-                let stage = STAGE.lock().map(|s| s.clone()).unwrap_or_default();
-                log(&format!("UI stalled for {} s, last step: {stage}", gap / 1000));
+                log(&format!("UI stalled for {} s, last step: {}", gap / 1000, stage()));
                 dump_recent("before the stall");
             } else if gap <= 1000 && stalled {
                 stalled = false;

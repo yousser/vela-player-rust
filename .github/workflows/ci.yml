@@ -176,6 +176,12 @@ jobs:
             $env:PATH = $savedPath
           }
 
+      - name: Cold start gate (no or invalid plugin cache, spaces and non-ASCII path, UI gap 250 ms max)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          & "$env:GITHUB_WORKSPACE\tools\cold_gate.ps1" -Zip "$env:GITHUB_WORKSPACE\dist\Vela-Player-win64.zip" -Clip "$env:GITHUB_WORKSPACE\dist\clip.mp4"
+
       - name: Render replica screens (1440x900)
         shell: pwsh
         run: |

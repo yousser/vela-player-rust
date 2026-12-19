@@ -329,7 +329,9 @@ impl Instance {
             .map(|a| CString::new(a.as_str()).map_err(|_| "an option has a NUL character".to_string()))
             .collect::<Result<_, _>>()?;
         let argv: Vec<*const c_char> = cargs.iter().map(|c| c.as_ptr()).collect();
+        let started = std::time::Instant::now();
         let raw = unsafe { (api().libvlc_new)(argv.len() as c_int, argv.as_ptr()) };
+        diag::log(&format!("libVLC instance created in {} ms", started.elapsed().as_millis()));
         if raw.is_null() {
             diag::log(&format!(
                 "libvlc_new failed (plugins at {}, plugin cache present: {}): {}",
@@ -387,6 +389,10 @@ pub struct Player {
     jobs: Option<Sender<Job>>,
     thread: Option<JoinHandle<()>>,
 }
+
+// SAFETY: the raw pointers are used only by the control thread and by this player's own methods.
+// The player is built on the background prewarm thread and then handed to the UI thread once.
+unsafe impl Send for Player {}
 
 fn set_error(cache: &Cache, text: &str) {
     if let Ok(mut e) = cache.error.lock() {
@@ -489,27 +495,30 @@ impl Player {
     }
 
     /// Starts a network stream (http, https, rtsp, rtmp or mms address) from the first line of `url`.
+    /// The media is created on the control thread, so this returns at once.
     pub fn open_url(&self, inst: &Instance, url: &str) -> Result<(), String> {
         let curl = CString::new(url.trim()).map_err(|_| "This address cannot be used.".to_string())?;
-        let media = unsafe { (api().libvlc_media_new_location)(inst.raw, curl.as_ptr()) };
-        if media.is_null() {
-            diag::log(&format!("libvlc_media_new_location failed: {}", last_vlc_error()));
-            return Err("This address could not be opened.".into());
-        }
-        self.start_media(media, -1)
+        self.start_job(inst, -1, "This address could not be opened.", move |raw| unsafe {
+            (api().libvlc_media_new_location)(raw, curl.as_ptr())
+        })
     }
 
     fn open_inner(&self, inst: &Instance, path: &Path, resume: i64) -> Result<(), String> {
         let cpath = CString::new(path.to_string_lossy().as_bytes()).map_err(|_| "This file name cannot be used.".to_string())?;
-        let media = unsafe { (api().libvlc_media_new_path)(inst.raw, cpath.as_ptr()) };
-        if media.is_null() {
-            diag::log(&format!("libvlc_media_new_path failed for a file: {}", last_vlc_error()));
-            return Err("This file could not be opened.".into());
-        }
-        self.start_media(media, resume)
+        self.start_job(inst, resume, "This file could not be opened.", move |raw| unsafe {
+            (api().libvlc_media_new_path)(raw, cpath.as_ptr())
+        })
     }
 
-    fn start_media(&self, media: *mut c_void, resume: i64) -> Result<(), String> {
+    /// Queues media creation and then playback on the control thread. `make` receives the
+    /// instance and returns the new media, or null on failure. Failures show up in `take_error`.
+    fn start_job(
+        &self,
+        inst: &Instance,
+        resume: i64,
+        fail: &'static str,
+        make: impl FnOnce(*mut c_void) -> *mut c_void + Send + 'static,
+    ) -> Result<(), String> {
         if let Ok(mut e) = self.cache.error.lock() {
             *e = None;
         }
@@ -518,14 +527,27 @@ impl Player {
         self.cache.resume_polls.store(0, Ordering::Relaxed);
         self.cache.resume_ms.store(resume, Ordering::Relaxed);
         let cache = self.cache.clone();
-        let media = media as usize;
-        self.send(move |mp| unsafe {
-            let media = media as *mut c_void;
-            (api().libvlc_media_player_set_media)(mp, media);
-            (api().libvlc_media_release)(media);
-            if (api().libvlc_media_player_play)(mp) != 0 {
-                diag::log(&format!("libvlc_media_player_play failed: {}", last_vlc_error()));
-                set_error(&cache, "Playback could not start for this file.");
+        // The instance outlives the player: the app drops the player first (field order in App),
+        // and the player's drop waits for queued jobs to finish.
+        let raw = inst.raw as usize;
+        self.send(move |mp| {
+            let started = std::time::Instant::now();
+            let media = make(raw as *mut c_void);
+            if media.is_null() {
+                diag::log(&format!("media could not be created: {}", last_vlc_error()));
+                set_error(&cache, fail);
+                return;
+            }
+            diag::log(&format!("media created in {} ms", started.elapsed().as_millis()));
+            unsafe {
+                (api().libvlc_media_player_set_media)(mp, media);
+                (api().libvlc_media_release)(media);
+                if (api().libvlc_media_player_play)(mp) != 0 {
+                    diag::log(&format!("libvlc_media_player_play failed: {}", last_vlc_error()));
+                    set_error(&cache, "Playback could not start for this file.");
+                } else {
+                    diag::log(&format!("play started {} ms after media creation began", started.elapsed().as_millis()));
+                }
             }
         });
         Ok(())

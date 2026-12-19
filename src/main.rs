@@ -94,8 +94,10 @@ fn selftest(file: Option<&str>) -> i32 {
 /// and video frames must reach the window. Exit 0 means it worked.
 /// A UI gap longer than this (ms) fails the window check. Window moves are excluded.
 const STALL_LIMIT_MS: u64 = 1000;
+/// `--selftest-cold`: the largest UI gap allowed on a cold start (CI gate).
+const COLD_LIMIT_MS: u64 = 250;
 
-fn selftest_window(file: Option<&str>) -> i32 {
+fn selftest_window(file: Option<&str>, limit_ms: u64, wait: Duration) -> i32 {
     CHECK.store(true, Ordering::SeqCst);
     diag::start_watchdog();
     let ui = match MainWindow::new() {
@@ -114,6 +116,7 @@ fn selftest_window(file: Option<&str>) -> i32 {
     set_items(&ui, &rows);
     set_library_meta(&ui, &["Videos"], rows.len());
     let app = new_app(config::load(), files);
+    start_prewarm(&app);
     wire(&ui, &app);
     let _tick = start_timer(&ui, &app);
     if !app.borrow().queue.is_empty() {
@@ -151,13 +154,13 @@ fn selftest_window(file: Option<&str>) -> i32 {
     }
     {
         let (a, u, c, n) = (app.clone(), ui.as_weak(), code.clone(), moves_done.clone());
-        finish.start(TimerMode::SingleShot, Duration::from_secs(2), move || {
+        finish.start(TimerMode::SingleShot, wait, move || {
             let status = u.upgrade().map(|ui| ui.get_status().to_string()).unwrap_or_default();
             let (mut result, mut text) = window_report(&a.borrow(), &status);
             let gap = diag::max_gap_ms();
             diag::summary("selftest window");
             text.push_str(&format!(" | window moves {} | max UI gap {} ms", n.get(), gap));
-            if gap > STALL_LIMIT_MS && result == 0 {
+            if gap > limit_ms && result == 0 {
                 result = 7;
                 text.push_str(" | UI gap too long");
             }
@@ -1139,6 +1142,12 @@ struct App {
     speed: usize,
     /// True while a network stream plays. The library queue is then not the playing source.
     streaming: bool,
+    /// libVLC and the player, started on a background thread. Taken once they arrive.
+    prewarm: Option<std::sync::mpsc::Receiver<Result<(vlc::Instance, vlc::Player), String>>>,
+    /// An open that waits for libVLC to be ready.
+    pending: Option<Pending>,
+    /// When the last open was requested; cleared at its first frame (timing log).
+    opened_at: Option<Instant>,
 }
 
 fn new_app(cfg: config::Config, queue: Vec<PathBuf>) -> Rc<RefCell<App>> {
@@ -1153,6 +1162,9 @@ fn new_app(cfg: config::Config, queue: Vec<PathBuf>) -> Rc<RefCell<App>> {
         qpos: 0,
         speed,
         streaming: false,
+        prewarm: None,
+        pending: None,
+        opened_at: None,
     }))
 }
 
@@ -1460,36 +1472,130 @@ fn is_network_url(u: &str) -> bool {
     ["http://", "https://", "rtsp://", "rtmp://", "mms://"].iter().any(|p| l.starts_with(p))
 }
 
+/// An open that waits until libVLC is ready on its background thread.
+struct Pending {
+    src: PendingSrc,
+    resume: Option<i64>,
+    idx: Option<usize>,
+}
+
+enum PendingSrc {
+    File(PathBuf),
+    Url(String),
+}
+
+/// The arguments for libVLC. Video goes through the frame callback; audio is dummy in self-tests.
+fn vlc_args() -> [&'static str; 5] {
+    let aout = if CHECK.load(Ordering::SeqCst) { "--aout=dummy" } else { "--aout=any" };
+    ["--intf=dummy", "--no-video-title-show", "--no-osd", "--vout=vmem", aout]
+}
+
+/// Starts libVLC and the player on a background thread, so the UI thread never waits for them.
+/// `ensure_player` takes the result when it is ready.
+fn start_prewarm(app: &Rc<RefCell<App>>) {
+    let volume = app.borrow().cfg.volume;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new().name("vlc-prewarm".into()).spawn(move || {
+        let started = Instant::now();
+        let res = vlc::Instance::new(&vlc_args()).and_then(|inst| vlc::Player::new(&inst, volume).map(|p| (inst, p)));
+        diag::log(&format!("libVLC and the player prepared in {} ms", started.elapsed().as_millis()));
+        let _ = tx.send(res);
+    });
+    if spawned.is_ok() {
+        app.borrow_mut().prewarm = Some(rx);
+    }
+}
+
+/// Makes libVLC and the player ready. Returns Ok(false) while the background start is still running.
+/// Without a background start (self-tests that skip it), creates them here.
+fn ensure_player(a: &mut App) -> Result<bool, String> {
+    if a.inst.is_some() && a.player.is_some() {
+        return Ok(true);
+    }
+    let polled = a.prewarm.as_ref().map(|rx| rx.try_recv());
+    match polled {
+        Some(Ok(Ok((inst, player)))) => {
+            a.prewarm = None;
+            a.inst = Some(inst);
+            a.player = Some(player);
+            Ok(true)
+        }
+        Some(Ok(Err(e))) => {
+            a.prewarm = None;
+            Err(e)
+        }
+        Some(Err(std::sync::mpsc::TryRecvError::Empty)) => Ok(false),
+        Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+            a.prewarm = None;
+            Err("libVLC could not start.".into())
+        }
+        None => {
+            let inst = vlc::Instance::new(&vlc_args())?;
+            let player = vlc::Player::new(&inst, a.cfg.volume)?;
+            a.inst = Some(inst);
+            a.player = Some(player);
+            Ok(true)
+        }
+    }
+}
+
+/// Runs an open that was waiting for libVLC, once it is ready. Called from tick.
+fn poll_pending(ui: &MainWindow, app: &Rc<RefCell<App>>) {
+    let next = {
+        let mut a = app.borrow_mut();
+        if a.pending.is_none() {
+            return;
+        }
+        match ensure_player(&mut *a) {
+            Ok(true) => a.pending.take(),
+            Ok(false) => None,
+            Err(e) => {
+                a.pending = None;
+                ui.set_status(SharedString::from(e.as_str()));
+                None
+            }
+        }
+    };
+    let Some(p) = next else {
+        return;
+    };
+    match p.src {
+        PendingSrc::File(path) => {
+            let _ = play_source(ui, app, Source::File(path.as_path()), p.resume, p.idx);
+        }
+        PendingSrc::Url(url) => {
+            let _ = play_source(ui, app, Source::Url(&url), None, None);
+        }
+    }
+}
+
 /// Opens a file or a network address in libVLC. On success the player view shows (unless this is
 /// a resume). On failure the message goes to the status line and comes back as Err.
 fn play_source(ui: &MainWindow, app: &Rc<RefCell<App>>, src: Source, resume: Option<i64>, idx: Option<usize>) -> Result<(), String> {
     let mut a = app.borrow_mut();
-    if a.inst.is_none() {
-        let aout = if CHECK.load(Ordering::SeqCst) { "--aout=dummy" } else { "--aout=any" };
-        match vlc::Instance::new(&["--intf=dummy", "--no-video-title-show", "--no-osd", "--vout=vmem", aout]) {
-            Ok(i) => a.inst = Some(i),
-            Err(e) => {
-                diag::log(&format!("libVLC instance failed: {e}"));
-                ui.set_status(SharedString::from(e.as_str()));
-                return Err(e);
-            }
+    let ready = match ensure_player(&mut *a) {
+        Ok(ready) => ready,
+        Err(e) => {
+            diag::log(&format!("libVLC is not ready: {e}"));
+            ui.set_status(SharedString::from(e.as_str()));
+            return Err(e);
         }
+    };
+    if !ready {
+        // libVLC is still starting in the background. tick() runs this open once it is ready.
+        diag::stage("open waits for libVLC to start");
+        let src = match src {
+            Source::File(p) => PendingSrc::File(p.to_path_buf()),
+            Source::Url(u) => PendingSrc::Url(u.to_string()),
+        };
+        a.pending = Some(Pending { src, resume, idx });
+        return Ok(());
     }
-    let volume = a.cfg.volume;
+    a.opened_at = Some(Instant::now());
     let rate = SPEEDS[a.speed];
     let Some(inst) = a.inst.take() else {
         return Err("The player is not ready.".into());
     };
-    if a.player.is_none() {
-        match vlc::Player::new(&inst, volume) {
-            Ok(p) => a.player = Some(p),
-            Err(e) => {
-                ui.set_status(SharedString::from(e.as_str()));
-                a.inst = Some(inst);
-                return Err(e);
-            }
-        }
-    }
     let is_url = matches!(src, Source::Url(_));
     let (title, opened) = match src {
         Source::File(path) => {
@@ -1539,7 +1645,9 @@ fn push_frame(ui: &MainWindow, buf: SharedPixelBuffer<Rgba8Pixel>) {
 }
 
 fn tick(ui: &MainWindow, app: &Rc<RefCell<App>>) {
+    poll_pending(ui, app);
     let mut ended = false;
+    let mut frame_now = false;
     {
         let a = app.borrow();
         let Some(p) = a.player.as_ref() else {
@@ -1557,6 +1665,15 @@ fn tick(ui: &MainWindow, app: &Rc<RefCell<App>>) {
         diag::heartbeat();
         if let Some(buf) = p.take_frame() {
             push_frame(ui, buf);
+            frame_now = true;
+        }
+        if let Some(e) = p.take_error() {
+            ui.set_status(SharedString::from(e.as_str()));
+        }
+    }
+    if frame_now {
+        if let Some(t0) = app.borrow_mut().opened_at.take() {
+            diag::log(&format!("first frame {} ms after the open request", t0.elapsed().as_millis()));
         }
     }
     if ended {
@@ -2026,7 +2143,8 @@ mod console {
 fn run(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
     match args.get(1).map(String::as_str) {
         Some("--selftest") => Ok(selftest(args.get(2).map(String::as_str))),
-        Some("--selftest-window") => Ok(selftest_window(args.get(2).map(String::as_str))),
+        Some("--selftest-window") => Ok(selftest_window(args.get(2).map(String::as_str), STALL_LIMIT_MS, Duration::from_secs(2))),
+        Some("--selftest-cold") => Ok(selftest_window(args.get(2).map(String::as_str), COLD_LIMIT_MS, Duration::from_secs(8))),
         Some("--selftest-ui") => Ok(selftest_ui(args.get(2).map(String::as_str))),
         Some("--screenshot") => {
             let out = args.get(2).ok_or("usage: --screenshot <out.png> [screen]")?;
@@ -2097,6 +2215,7 @@ fn gui(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             return;
         };
         diag::stage("window shown, loading library");
+        start_prewarm(&a);
         start_scan(&ui, &a, folders.clone(), crumbs.clone());
         if !files.is_empty() {
             a.borrow_mut().queue = files.clone();
@@ -2121,7 +2240,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let checking = matches!(
         args.get(1).map(String::as_str),
-        Some("--selftest") | Some("--selftest-window") | Some("--selftest-ui") | Some("--screenshot")
+        Some("--selftest") | Some("--selftest-window") | Some("--selftest-cold") | Some("--selftest-ui") | Some("--screenshot")
     );
     if checking {
         #[cfg(windows)]
