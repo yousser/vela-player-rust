@@ -60,6 +60,23 @@ jobs:
           Copy-Item "$env:VLC_DIR\libvlc.dll" $out
           Copy-Item "$env:VLC_DIR\libvlccore.dll" $out
           Copy-Item "$env:VLC_DIR\plugins" "$out\plugins" -Recurse
+          # Build the plugins cache at packaging time so the player does not scan every plugin on first start.
+          $gen = Join-Path $env:VLC_DIR "vlc-cache-gen.exe"
+          if (Test-Path $gen) {
+            Copy-Item $gen $out
+            Push-Location $out
+            & .\vlc-cache-gen.exe plugins
+            $genExit = $LASTEXITCODE
+            Pop-Location
+            Remove-Item (Join-Path $out "vlc-cache-gen.exe") -Force
+            if ($genExit -ne 0 -or -not (Test-Path "$out\plugins\plugins.dat")) {
+              Write-Output "::warning::plugins cache was not generated (exit $genExit), the player will scan plugins on first start"
+            } else {
+              Write-Output "Plugins cache generated"
+            }
+          } else {
+            Write-Output "::warning::vlc-cache-gen.exe not in the VLC bundle, skipping the plugins cache"
+          }
           Copy-Item "LICENSE" $out
           Copy-Item "NOTICE" $out
           Copy-Item "README.md" $out
@@ -182,6 +199,26 @@ jobs:
           python tools\compare.py dist\orig dist\shots dist\compare
           if ($LASTEXITCODE -ne 0) { throw "comparison failed" }
           Get-Content "dist\compare\fidelity.json"
+
+      - name: Publish the comparison images to the ci-preview branch (for reading results without logs)
+        if: always() && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          $dir = Join-Path $env:RUNNER_TEMP "ci-preview"
+          Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          if (Test-Path "dist\compare") { Copy-Item "dist\compare\*" $dir -Force -ErrorAction SilentlyContinue }
+          Copy-Item "dist\shots\*" $dir -Force -ErrorAction SilentlyContinue
+          Set-Location $dir
+          git init --quiet
+          git checkout --quiet --orphan ci-preview
+          git add -A
+          git -c user.name="vela-ci" -c user.email="ci@users.noreply.github.com" commit --quiet -m "CI comparison for ${{ github.sha }}"
+          git push --quiet --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" ci-preview 2>&1 | Out-Null
+          if ($LASTEXITCODE -ne 0) { Write-Output "::warning::the ci-preview branch was not updated" } else { Write-Output "ci-preview updated" }
+          Set-Location $env:GITHUB_WORKSPACE
 
       - name: Upload screenshots and comparison
         uses: actions/upload-artifact@v4

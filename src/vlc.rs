@@ -82,6 +82,11 @@ libvlc_api! {
     libvlc_media_player_set_position: (*mut c_void, f32) -> (),
     libvlc_audio_set_volume: (*mut c_void, c_int) -> c_int,
     libvlc_audio_set_mute: (*mut c_void, c_int) -> (),
+    libvlc_audio_equalizer_new: () -> *mut c_void,
+    libvlc_audio_equalizer_release: (*mut c_void) -> (),
+    libvlc_audio_equalizer_set_preamp: (*mut c_void, f32) -> c_int,
+    libvlc_audio_equalizer_set_amp_at_index: (*mut c_void, f32, u32) -> c_int,
+    libvlc_media_player_set_equalizer: (*mut c_void, *mut c_void) -> c_int,
     libvlc_audio_get_track_description: (*mut c_void) -> *mut TrackDescription,
     libvlc_audio_set_track: (*mut c_void, c_int) -> c_int,
     libvlc_video_get_spu_description: (*mut c_void) -> *mut TrackDescription,
@@ -441,6 +446,26 @@ impl Player {
         let mute = mute as c_int;
         self.send(move |mp| unsafe {
             (api().libvlc_audio_set_mute)(mp, mute);
+        });
+    }
+
+    /// Applies the equalizer: values[0] is the preamp, values[1..] the bands in dB.
+    /// libVLC copies the settings, so the temporary equalizer handle is released at once.
+    pub fn set_equalizer(&self, values: &[f32]) {
+        let values: Vec<f32> = values.to_vec();
+        self.send(move |mp| unsafe {
+            let eq = (api().libvlc_audio_equalizer_new)();
+            if eq.is_null() {
+                return;
+            }
+            if let Some((preamp, bands)) = values.split_first() {
+                (api().libvlc_audio_equalizer_set_preamp)(eq, *preamp);
+                for (i, db) in bands.iter().enumerate() {
+                    (api().libvlc_audio_equalizer_set_amp_at_index)(eq, *db, i as u32);
+                }
+            }
+            (api().libvlc_media_player_set_equalizer)(mp, eq);
+            (api().libvlc_audio_equalizer_release)(eq);
         });
     }
 

@@ -7,6 +7,7 @@
 mod config;
 mod diag;
 mod library;
+mod media_info;
 mod vlc;
 mod winapi;
 
@@ -14,17 +15,31 @@ slint::include_modules!();
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
-use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 const SPEEDS: [f32; 5] = [0.5, 1.0, 1.25, 1.5, 2.0];
 
 /// Set by the headless checks. The checks play with dummy audio, because the CI runner has no sound card.
 static CHECK: AtomicBool = AtomicBool::new(false);
+
+/// The folder the self-test's "Add folder" uses instead of the native folder dialog.
+static TEST_FOLDER: OnceLock<PathBuf> = OnceLock::new();
+
+thread_local! {
+    /// UI thread only: the app for results that arrive from the scan thread.
+    static APP: RefCell<Option<Rc<RefCell<App>>>> = const { RefCell::new(None) };
+    /// Counts library scans. A result from an older scan is dropped.
+    static SCAN_GEN: Cell<u64> = const { Cell::new(0) };
+    /// Durations already read, so a new scan does not read the same file again.
+    static DURATIONS: RefCell<HashMap<PathBuf, i64>> = RefCell::new(HashMap::new());
+}
 
 /// Headless checks used by CI. `--selftest` starts libVLC and prints its version.
 /// `--selftest <file>` also plays the file for about two seconds with dummy outputs.
@@ -688,6 +703,86 @@ fn ui_cases() -> Vec<UiCase> {
             quits: false,
         },
         UiCase {
+            name: "Library: Add folder scans the folder",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                ui.invoke_add_folder();
+                0
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                let items = ui.get_items();
+                let titles: Vec<String> = (0..items.row_count())
+                    .filter_map(|i| items.row_data(i))
+                    .map(|r| r.title.to_string())
+                    .collect();
+                let count = ui.get_count_text().to_string();
+                if titles.len() == 2 && titles.iter().any(|t| t.contains("Scan")) && count == "2 files" {
+                    Ok(format!("{} files found: {}", titles.len(), titles.join(", ")))
+                } else {
+                    Err(format!("{} items {:?}, count text '{count}'", titles.len(), titles))
+                }
+            },
+            wait_ms: 1500,
+            quits: false,
+        },
+        UiCase {
+            name: "Library: scan reads the length of the mp4 file",
+            act: |_: &MainWindow, _: &Rc<RefCell<App>>| 0,
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                let items = ui.get_items();
+                let durs: Vec<String> = (0..items.row_count())
+                    .filter_map(|i| items.row_data(i))
+                    .filter(|r| r.title.contains("Scan"))
+                    .map(|r| r.dur.to_string())
+                    .filter(|d| d.contains(':'))
+                    .collect();
+                if !durs.is_empty() {
+                    Ok(format!("length {}", durs[0]))
+                } else {
+                    Err("no length read for the mp4 copy".into())
+                }
+            },
+            wait_ms: 0,
+            quits: false,
+        },
+        UiCase {
+            name: "Equalizer: sliders set a band and clamp to 12 dB",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                ui.invoke_eq_changed(3, 6.0);
+                ui.invoke_eq_changed(4, 99.0);
+                0
+            },
+            check: |ui: &MainWindow, app: &Rc<RefCell<App>>, _: i64| {
+                let eq = ui.get_eq();
+                let label = ui.get_eq_labels().row_data(3).map(|s| s.to_string()).unwrap_or_default();
+                let stored = app.borrow().cfg.eq.clone();
+                if eq.row_data(3) == Some(6.0) && eq.row_data(4) == Some(12.0) && label == "6.0 dB" && stored[3] == 6.0 && stored[4] == 12.0 {
+                    Ok("band 3 at 6.0 dB, band 4 clamped to 12 dB".into())
+                } else {
+                    Err(format!("eq {:?}, label '{label}', stored {:?}", eq.row_data(3), &stored[3..5]))
+                }
+            },
+            wait_ms: 50,
+            quits: false,
+        },
+        UiCase {
+            name: "Settings: theme and equalizer reload from disk",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                ui.invoke_theme_changed(true);
+                0
+            },
+            check: |_: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                let in_test = config::config_path().is_some_and(|p| p.to_string_lossy().contains("vela-selftest"));
+                let c = config::load();
+                if in_test && !c.dark && c.eq[3] == 6.0 && c.library_folders.iter().any(|f| f.contains("library")) {
+                    Ok("light theme, band 3 and the library folder were saved".into())
+                } else {
+                    Err(format!("test folder {in_test}, dark {}, band 3 {}, folders {}", c.dark, c.eq[3], c.library_folders.len()))
+                }
+            },
+            wait_ms: 50,
+            quits: false,
+        },
+        UiCase {
             name: "Title bar: close button quits",
             act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
                 click(ui, at::TITLE_CLOSE);
@@ -718,6 +813,13 @@ fn selftest_ui(file: Option<&str>) -> i32 {
         return 2;
     };
     CHECK.store(true, Ordering::SeqCst);
+    // Settings and the library folder live in a temporary folder, never in the user's profile.
+    let work = std::env::temp_dir().join("vela-selftest");
+    let _ = std::fs::remove_dir_all(&work);
+    let lib = work.join("library");
+    let _ = std::fs::create_dir_all(lib.join("sub"));
+    config::use_test_folder(&work);
+    let _ = TEST_FOLDER.set(lib.clone());
     diag::start_watchdog();
     let ui = match MainWindow::new() {
         Ok(u) => u,
@@ -727,6 +829,10 @@ fn selftest_ui(file: Option<&str>) -> i32 {
         }
     };
     let clip = PathBuf::from(file);
+    // The scan folder holds two copies of the clip (one nested) and a file that is not media.
+    let _ = std::fs::copy(&clip, lib.join("Scan Test.mp4"));
+    let _ = std::fs::copy(&clip, lib.join("sub").join("Second.mkv"));
+    let _ = std::fs::write(lib.join("notes.txt"), "not media");
     let _ = TEST_PICK.set(vec![clip.clone()]);
     // Two copies of the clip, so next and previous have somewhere to go.
     let files = vec![clip.clone(), clip];
@@ -868,15 +974,105 @@ struct App {
 }
 
 fn new_app(cfg: config::Config, queue: Vec<PathBuf>, demo: bool) -> Rc<RefCell<App>> {
+    let speed = cfg.speed.min(SPEEDS.len() - 1);
     Rc::new(RefCell::new(App {
         player: None,
         inst: None,
         cfg,
         queue,
         qpos: 0,
-        speed: 1,
+        speed,
         demo,
     }))
+}
+
+/// Shows the equalizer values on the sliders: the number and the label under each slider.
+fn show_eq(ui: &MainWindow, values: &[f32]) {
+    ui.set_eq(ModelRc::new(VecModel::from(values.to_vec())));
+    let labels: Vec<SharedString> = values.iter().map(|v| SharedString::from(format!("{v:.1} dB").as_str())).collect();
+    ui.set_eq_labels(ModelRc::new(VecModel::from(labels)));
+}
+
+/// "m:ss" for files under an hour, "h:mm:ss" for longer ones.
+fn fmt_dur(ms: i64) -> String {
+    let s = ms.max(0) / 1000;
+    let (h, m, sec) = (s / 3600, (s % 3600) / 60, s % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{sec:02}")
+    } else {
+        format!("{m}:{sec:02}")
+    }
+}
+
+/// Scans the folders on a worker thread. Durations are read there too, and only once per file.
+/// The grid is updated later, on the UI thread, when the scan has finished.
+fn start_scan(ui: &MainWindow, app: &Rc<RefCell<App>>, folders: Vec<String>, crumbs: Vec<String>) {
+    let generation = SCAN_GEN.with(|g| {
+        let n = g.get() + 1;
+        g.set(n);
+        n
+    });
+    APP.with(|s| *s.borrow_mut() = Some(app.clone()));
+    ui.set_count_text(SharedString::from("Scanning folders..."));
+    let known: HashMap<PathBuf, i64> = DURATIONS.with(|d| d.borrow().clone());
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let paths = library::scan(&folders);
+        let found: Vec<(PathBuf, Option<i64>)> = paths
+            .into_iter()
+            .map(|p| {
+                let dur = match known.get(&p) {
+                    Some(ms) => Some(*ms),
+                    None => media_info::mp4_duration_ms(&p),
+                };
+                (p, dur)
+            })
+            .collect();
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let app = APP.with(|s| s.borrow().clone());
+            if let Some(app) = app {
+                apply_scan(&ui, &app, generation, found, &crumbs);
+            }
+        });
+    });
+}
+
+/// Runs on the UI thread with the scan result.
+fn apply_scan(ui: &MainWindow, app: &Rc<RefCell<App>>, generation: u64, found: Vec<(PathBuf, Option<i64>)>, crumbs: &[String]) {
+    if SCAN_GEN.with(|g| g.get()) != generation {
+        return; // a newer scan has started
+    }
+    DURATIONS.with(|d| {
+        let mut d = d.borrow_mut();
+        for (p, dur) in &found {
+            if let Some(ms) = dur {
+                d.insert(p.clone(), *ms);
+            }
+        }
+    });
+    let mut paths = Vec::with_capacity(found.len());
+    let mut rows: Vec<Row> = Vec::with_capacity(found.len());
+    for (p, dur) in found {
+        rows.push((library::title_of(&p), library::folder_of(&p), dur.map(fmt_dur).unwrap_or_default()));
+        paths.push(p);
+    }
+    set_items(ui, &rows);
+    let crumb_refs: Vec<&str> = crumbs.iter().map(|c| c.as_str()).collect();
+    set_library_meta(ui, &crumb_refs, rows.len());
+    let mut st = app.borrow_mut();
+    // Keep the playing file's queue when a file was opened directly and is not in the library.
+    let current = st.queue.get(st.qpos).cloned();
+    match current.and_then(|c| paths.iter().position(|p| *p == c)) {
+        Some(i) => {
+            st.queue = paths;
+            st.qpos = i;
+        }
+        None if st.player.is_none() => st.queue = paths,
+        None => {}
+    }
 }
 
 /// Clock text in hours:minutes:seconds, always two digits per field.
@@ -928,12 +1124,6 @@ fn rows_for(paths: &[PathBuf]) -> Vec<Row> {
         .iter()
         .map(|p| (library::title_of(p), library::folder_of(p), String::new()))
         .collect()
-}
-
-fn library_rows(folders: &[String]) -> (Vec<PathBuf>, Vec<Row>) {
-    let paths = library::scan(folders);
-    let rows = rows_for(&paths);
-    (paths, rows)
 }
 
 fn set_items(ui: &MainWindow, rows: &[Row]) {
@@ -1016,8 +1206,10 @@ fn play_index(ui: &MainWindow, app: &Rc<RefCell<App>>, idx: usize) {
         }
     }
     let result = a.player.as_mut().map(|p| p.open(&inst, &path));
+    let eq = a.cfg.eq.clone();
     if let Some(p) = a.player.as_ref() {
         p.set_rate(rate);
+        p.set_equalizer(&eq);
     }
     a.inst = Some(inst);
     match result {
@@ -1134,7 +1326,15 @@ fn start_timer(ui: &MainWindow, app: &Rc<RefCell<App>>) -> Timer {
 
 fn save(app: &Rc<RefCell<App>>) {
     let a = app.borrow();
-    if let Err(e) = config::save(&a.cfg) {
+    let mut cfg = a.cfg.clone();
+    // The file being played and its position, so the next start can pick them up.
+    if let (Some(p), false) = (a.player.as_ref(), a.demo) {
+        if let Some(file) = a.queue.get(a.qpos) {
+            cfg.last_file = Some(file.display().to_string());
+            cfg.last_pos_ms = p.time_ms().max(0);
+        }
+    }
+    if let Err(e) = config::save(&cfg) {
         diag::log(&format!("settings were not saved: {e}"));
     }
 }
@@ -1239,12 +1439,17 @@ fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     let a = app.clone();
     ui.on_cycle_speed(move || {
         if let Some(ui) = weak.upgrade() {
-            let mut st = a.borrow_mut();
-            st.speed = (st.speed + 1) % SPEEDS.len();
-            let rate = SPEEDS[st.speed];
-            if let Some(p) = st.player.as_ref() {
-                p.set_rate(rate);
-            }
+            let rate = {
+                let mut st = a.borrow_mut();
+                st.speed = (st.speed + 1) % SPEEDS.len();
+                st.cfg.speed = st.speed;
+                let rate = SPEEDS[st.speed];
+                if let Some(p) = st.player.as_ref() {
+                    p.set_rate(rate);
+                }
+                rate
+            };
+            save(&a);
             ui.set_speed_text(SharedString::from(format!("{rate}x").as_str()));
         }
     });
@@ -1266,6 +1471,65 @@ fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
                 .unwrap_or_default()
         };
         open_paths(&ui, &a, picked);
+    });
+
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_add_folder(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        // The self-test uses a prepared folder: the native dialog would wait for a user on CI.
+        let picked = if CHECK.load(Ordering::SeqCst) {
+            TEST_FOLDER.get().cloned()
+        } else {
+            rfd::FileDialog::new().set_title("Add a folder to the library").pick_folder()
+        };
+        let Some(folder) = picked else {
+            return;
+        };
+        let text = folder.display().to_string();
+        let folders = {
+            let mut app = a.borrow_mut();
+            if !app.cfg.library_folders.contains(&text) {
+                app.cfg.library_folders.push(text);
+            }
+            app.cfg.library_folders.clone()
+        };
+        save(&a);
+        start_scan(&ui, &a, folders, vec!["Library".into(), "Folders".into()]);
+    });
+
+    // Dark and Light in Settings: remember the choice for the next start.
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_theme_changed(move |light| {
+        if weak.upgrade().is_some() {
+            a.borrow_mut().cfg.dark = !light;
+            save(&a);
+        }
+    });
+
+    // One equalizer slider moved: keep the value (clamped), show it, apply it and remember it.
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_eq_changed(move |i, v| {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let i = i.max(0) as usize;
+        let values = {
+            let mut st = a.borrow_mut();
+            if i < st.cfg.eq.len() && v.is_finite() {
+                st.cfg.eq[i] = v.clamp(-config::EQ_LIMIT, config::EQ_LIMIT);
+            }
+            st.cfg.eq.clone()
+        };
+        show_eq(&ui, &values);
+        if let Some(p) = a.borrow().player.as_ref() {
+            p.set_equalizer(&values);
+        }
+        save(&a);
     });
 
     let weak = ui.as_weak();
@@ -1481,11 +1745,12 @@ fn gui(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     ui.set_volume(volume);
 
     let folders = cfg.library_folders.clone();
+    show_eq(&ui, &cfg.eq);
     let app = new_app(cfg, Vec::new(), demo);
     wire(&ui, &app);
 
     // The window is shown first. The library scan and the first file start one tick later,
-    // so nothing slow runs before the first frame.
+    // so nothing slow runs before the first frame. The scan itself runs on a worker thread.
     let weak = ui.as_weak();
     let a = app.clone();
     let startup = Timer::default();
@@ -1494,11 +1759,13 @@ fn gui(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             return;
         };
         diag::stage("window shown, loading library");
-        let (queue, rows) = if demo { (Vec::new(), demo_rows()) } else { library_rows(&folders) };
-        set_items(&ui, &rows);
-        set_library_meta(&ui, &["Library", crumb_label.as_str()], queue.len().max(rows.len()));
-        a.borrow_mut().queue = queue;
-        diag::stage(&format!("library ready, {} items", rows.len()));
+        if demo {
+            let rows = demo_rows();
+            set_items(&ui, &rows);
+            set_library_meta(&ui, &["Library", crumb_label.as_str()], rows.len());
+        } else {
+            start_scan(&ui, &a, folders.clone(), vec!["Library".into(), crumb_label.clone()]);
+        }
         if !files.is_empty() {
             a.borrow_mut().queue = files.clone();
             play_index(&ui, &a, 0);

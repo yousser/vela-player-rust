@@ -1,9 +1,15 @@
-//! User settings, stored as JSON in the per-user config folder
-//! (%APPDATA%\VelaPlayer\config.json on Windows).
+//! User settings, stored as JSON in %LOCALAPPDATA%\VelaPlayer\config.json.
+//! A file that cannot be read is moved aside (config.json.broken) and the defaults are used.
 
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// Equalizer values in dB: the preamp, then the ten bands from 60 Hz to 16 kHz.
+pub const EQ_DEFAULT: [f32; 11] = [5.0, 8.0, 4.8, -5.6, -8.0, -3.2, 4.0, 8.8, 11.2, 11.2, 11.2];
+/// The sliders run from minus to plus this many dB.
+pub const EQ_LIMIT: f32 = 12.0;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -15,6 +21,12 @@ pub struct Config {
     pub language: String,
     pub dark: bool,
     pub library_folders: Vec<String>,
+    /// Index into the playback speed list.
+    pub speed: usize,
+    pub eq: Vec<f32>,
+    /// The file that was playing when the window closed, and where it was.
+    pub last_file: Option<String>,
+    pub last_pos_ms: i64,
 }
 
 impl Default for Config {
@@ -27,11 +39,30 @@ impl Default for Config {
             language: "en".into(),
             dark: true,
             library_folders: Vec::new(),
+            speed: 1,
+            eq: EQ_DEFAULT.to_vec(),
+            last_file: None,
+            last_pos_ms: 0,
         }
     }
 }
 
+/// Set by the UI self-test so its settings go to a temporary folder, not to the user's profile.
+static PATH_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn use_test_folder(dir: &Path) {
+    let _ = PATH_OVERRIDE.set(dir.join("config.json"));
+}
+
 pub fn config_path() -> Option<PathBuf> {
+    if let Some(p) = PATH_OVERRIDE.get() {
+        return Some(p.clone());
+    }
+    dirs::data_local_dir().map(|d| d.join("VelaPlayer").join("config.json"))
+}
+
+/// Where v0.3.1 and older builds kept the settings (the roaming profile).
+fn legacy_config_path() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("VelaPlayer").join("config.json"))
 }
 
@@ -40,17 +71,40 @@ pub fn parse(text: &str) -> Config {
     cfg.window_width = cfg.window_width.clamp(480, 8000);
     cfg.window_height = cfg.window_height.clamp(320, 8000);
     cfg.volume = cfg.volume.clamp(0, 200);
+    cfg.speed = cfg.speed.min(4);
+    if cfg.eq.len() != EQ_DEFAULT.len() {
+        cfg.eq = EQ_DEFAULT.to_vec();
+    }
+    for v in cfg.eq.iter_mut() {
+        *v = if v.is_finite() { v.clamp(-EQ_LIMIT, EQ_LIMIT) } else { 0.0 };
+    }
+    cfg.last_pos_ms = cfg.last_pos_ms.max(0);
     if cfg.language != "ar" {
         cfg.language = "en".into();
     }
     cfg
 }
 
+/// Reads the settings file. A file that is not valid JSON is kept as config.json.broken.
+fn read_file(path: &Path) -> Option<Config> {
+    let text = fs::read_to_string(path).ok()?;
+    if serde_json::from_str::<Config>(&text).is_err() {
+        let _ = fs::rename(path, path.with_extension("json.broken"));
+        return Some(Config::default());
+    }
+    Some(parse(&text))
+}
+
 pub fn load() -> Config {
-    config_path()
-        .and_then(|p| fs::read_to_string(p).ok())
-        .map(|t| parse(&t))
-        .unwrap_or_default()
+    if let Some(cfg) = config_path().and_then(|p| read_file(&p)) {
+        return cfg;
+    }
+    if PATH_OVERRIDE.get().is_none() {
+        if let Some(text) = legacy_config_path().and_then(|p| fs::read_to_string(p).ok()) {
+            return parse(&text);
+        }
+    }
+    Config::default()
 }
 
 pub fn save(cfg: &Config) -> Result<(), String> {
@@ -74,6 +128,7 @@ mod tests {
         assert_eq!(cfg.volume, 40);
         assert_eq!(cfg.window_width, 1100);
         assert_eq!(cfg.language, "en");
+        assert_eq!(cfg.eq.len(), EQ_DEFAULT.len());
     }
 
     #[test]
@@ -86,8 +141,12 @@ mod tests {
         let mut cfg = Config::default();
         cfg.volume = 500;
         cfg.language = "fr".into();
+        cfg.eq[2] = 40.0;
+        cfg.speed = 9;
         let fixed = parse(&serde_json::to_string(&cfg).unwrap());
         assert_eq!(fixed.volume, 200);
         assert_eq!(fixed.language, "en");
+        assert_eq!(fixed.eq[2], EQ_LIMIT);
+        assert_eq!(fixed.speed, 4);
     }
 }

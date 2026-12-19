@@ -340,6 +340,9 @@ export component MainWindow inherits Window {
     callback prev-track();
     callback cycle-speed();
     callback open-files();
+    callback add-folder();
+    callback theme-changed(bool);
+    callback eq-changed(int, float);
     callback finish-onboarding(bool);
     callback close-app();
     callback rail(int);
@@ -349,7 +352,7 @@ export component MainWindow inherits Window {
     property <length> bar-h: 52px;
     property <length> top-h: 36px;
     property <int> nav-page: root.settings-page == 4 ? 2 : root.settings-page;
-    property <[string]> eq-labels: ["5.0 dB", "8.0 dB", "4.8 dB", "-5.6 dB", "-8.0 dB", "-3.2 dB", "4.0 dB", "8.8 dB", "11.2 dB", "11.2 dB", "11.2 dB"];
+    in-out property <[string]> eq-labels: ["5.0 dB", "8.0 dB", "4.8 dB", "-5.6 dB", "-8.0 dB", "-3.2 dB", "4.0 dB", "8.8 dB", "11.2 dB", "11.2 dB", "11.2 dB"];
 
     // Title bar (36px): cone, menu dots, sidebar and folder icons, centred title, window buttons
     Rectangle {
@@ -471,6 +474,7 @@ export component MainWindow inherits Window {
                 }
             }
         }
+        if root.view == 0: Btn { x: parent.width - 610px; y: 10px; width: 130px; height: 32px; label: "Add folder"; clicked => { root.add-folder(); } }
         if root.view == 0: Text { x: parent.width - 440px; y: 20px; width: 60px; height: 16px; text: root.count-text; color: Pal.muted; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
         if root.view == 0: Icon { x: parent.width - 365px; y: 16px; commands: Ico.sortBtn2; stroke: Pal.muted; }
         if root.view == 0: Icon { x: parent.width - 329px; y: 16px; commands: Ico.viewToggle; stroke: Pal.muted; }
@@ -717,8 +721,8 @@ export component MainWindow inherits Window {
             if root.settings-page == 0: Rectangle {
                 x: 252px; y: 80px; width: 680px; height: 300px;
                 Text { x: 0; y: 0; text: "Theme"; color: Pal.text2; font-size: 13px; }
-                Btn { x: 0; y: 30px; width: 100px; label: "Dark"; primary: !Pal.light; clicked => { Pal.light = false; } }
-                Btn { x: 110px; y: 30px; width: 100px; label: "Light"; primary: Pal.light; clicked => { Pal.light = true; } }
+                Btn { x: 0; y: 30px; width: 100px; label: "Dark"; primary: !Pal.light; clicked => { Pal.light = false; root.theme-changed(false); } }
+                Btn { x: 110px; y: 30px; width: 100px; label: "Light"; primary: Pal.light; clicked => { Pal.light = true; root.theme-changed(true); } }
             }
             if root.nav-page == 2: Rectangle {
                 x: 252px; y: 0px; width: 690px; height: 760px;
@@ -730,23 +734,41 @@ export component MainWindow inherits Window {
                 QSelect { x: 473px; y: 150px; width: 217px; height: 28px; value: "Rock"; }
                 // Equalizer box (sliders and dB values)
                 Rectangle {
-                    x: 0px; y: 200px; width: 690px; height: 337px; border-radius: 4px; background: #222222;
+                    x: 0px; y: 192px; width: 690px; height: 345px; border-radius: 4px; background: #222222;
                     Text { x: 20px; y: 10px; width: 300px; height: 20px; text: "Equalizer settings"; color: Pal.muted; font-size: 12px; vertical-alignment: center; }
                     Icon { x: 650px; y: 6px; commands: "M6 9 L12 15 L18 9"; stroke: Pal.muted; }
                 }
                 for v[i] in root.eq: Rectangle {
                     x: 0px; y: 0px; width: 690px; height: 760px;
-                    Rectangle { x: 37.5px + i * 61px; y: 240px; width: 6px; height: 217px; border-radius: 3px; background: Pal.track; }
+                    // Track: 22px wide, 218px tall, like the original screenshot
+                    Rectangle { x: 29px + i * 61px; y: 240px; width: 22px; height: 218px; border-radius: 4px; background: Pal.track; }
+                    // Orange fill from the handle down to the bottom of the track
+                    Rectangle { x: 29px + i * 61px; y: 349.2px - (v * 5.2px); width: 22px; height: 108.8px + (v * 5.2px); background: #f28c1b99; }
+                    // Orange handle, 30px wide and 7px tall
                     Rectangle {
-                        x: 30.5px + i * 61px; y: 348px - (v * 5.07px) - 4.5px; width: 20px; height: 9px; border-radius: 2px; background: Pal.accent;
+                        x: 25px + i * 61px; y: 345.7px - (v * 5.2px); width: 30px; height: 7px; border-radius: 2px; background: #f28c1b;
+                    }
+                    // Drag or click a slider to change its band: the value follows the pointer, -12 to +12 dB
+                    TouchArea {
+                        x: 14px + i * 61px; y: 230px; width: 52px; height: 240px;
+                        pointer-event(ev) => {
+                            if ev.kind == PointerEventKind.down {
+                                root.eq-changed(i, max(-12.0, min(12.0, round(((119.2px - self.mouse-y) / 1px / 5.2) * 10) / 10)));
+                            }
+                        }
+                        moved => {
+                            if self.pressed {
+                                root.eq-changed(i, max(-12.0, min(12.0, round(((119.2px - self.mouse-y) / 1px / 5.2) * 10) / 10)));
+                            }
+                        }
                     }
                     Text {
-                        x: 12.5px + i * 61px; y: 466px; width: 56px; height: 16px;
+                        x: 14px + i * 61px; y: 466px; width: 52px; height: 16px;
                         text: i == 0 ? "Preamp" : i == 1 ? "60 Hz" : i == 2 ? "170 Hz" : i == 3 ? "310 Hz" : i == 4 ? "600 Hz" : i == 5 ? "1 KHz" : i == 6 ? "3 KHz" : i == 7 ? "6 KHz" : i == 8 ? "12 KHz" : i == 9 ? "14 KHz" : "16 KHz";
                         color: Pal.muted; font-size: 11px; horizontal-alignment: center; vertical-alignment: center;
                     }
                     Rectangle {
-                        x: 22.5px + i * 61px; y: 492px; width: 36px; height: 22px; border-radius: 3px; background: Pal.track;
+                        x: 14px + i * 61px; y: 493px; width: 52px; height: 24px; border-radius: 3px; background: Pal.track;
                         Text { width: parent.width; height: parent.height; text: root.eq-labels[i]; color: Pal.text; font-size: 10px; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
