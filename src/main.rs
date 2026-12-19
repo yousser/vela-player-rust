@@ -1287,9 +1287,10 @@ fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
 
     // Rail items 2..5 (music, network, playlists, recent) have no screen yet: say so instead of doing nothing.
     let weak = ui.as_weak();
-    ui.on_rail(move |_idx| {
+    ui.on_rail(move |idx| {
         if let Some(ui) = weak.upgrade() {
-            ui.set_status(SharedString::default());
+            let text = if (2..=5).contains(&idx) { "This section is not built yet" } else { "" };
+            ui.set_status(SharedString::from(text));
         }
     });
 }

@@ -660,7 +660,7 @@ export component MainWindow inherits Window {
         VolBar {
             x: parent.width - 259px; y: 20px; width: 90px;
             value: root.volume / 100;
-            changed(v) => { root.set-volume(v * 100); }
+            changed(v) => { root.volume = v * 100; root.set-volume(v * 100); }
         }
         IconBtn { x: parent.width - 150px; y: 10px; cmd: Ico.eqBtn; clicked => { root.overlay = 2; root.settings-page = 4; } }
         IconBtn { x: parent.width - 113px; y: 10px; cmd: Ico.subBtn; clicked => { root.overlay = 2; root.settings-page = 3; } }
