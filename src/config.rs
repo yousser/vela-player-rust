@@ -2,6 +2,7 @@
 //! A file that cannot be read is moved aside (config.json.broken) and the defaults are used.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -27,6 +28,9 @@ pub struct Config {
     /// The file that was playing when the window closed, and where it was.
     pub last_file: Option<String>,
     pub last_pos_ms: i64,
+    /// Lengths in milliseconds of files libVLC was asked about, keyed by full path. Filled in
+    /// the background so the next start shows durations at once.
+    pub durations: BTreeMap<String, i64>,
 }
 
 impl Default for Config {
@@ -43,6 +47,7 @@ impl Default for Config {
             eq: EQ_DEFAULT.to_vec(),
             last_file: None,
             last_pos_ms: 0,
+            durations: BTreeMap::new(),
         }
     }
 }
@@ -79,6 +84,7 @@ pub fn parse(text: &str) -> Config {
         *v = if v.is_finite() { v.clamp(-EQ_LIMIT, EQ_LIMIT) } else { 0.0 };
     }
     cfg.last_pos_ms = cfg.last_pos_ms.max(0);
+    cfg.durations.retain(|_, ms| *ms > 0);
     if cfg.language != "ar" {
         cfg.language = "en".into();
     }
@@ -148,5 +154,14 @@ mod tests {
         assert_eq!(fixed.language, "en");
         assert_eq!(fixed.eq[2], EQ_LIMIT);
         assert_eq!(fixed.speed, 4);
+    }
+
+    #[test]
+    fn durations_round_trip_and_bad_values_are_dropped() {
+        let cfg = parse(r#"{"durations": {"C:\\a.mkv": 61000, "C:\\b.mkv": -5, "C:\\c.mkv": 0}}"#);
+        assert_eq!(cfg.durations.len(), 1);
+        assert_eq!(cfg.durations.get("C:\\a.mkv"), Some(&61000));
+        let again = parse(&serde_json::to_string(&cfg).unwrap());
+        assert_eq!(again.durations, cfg.durations);
     }
 }

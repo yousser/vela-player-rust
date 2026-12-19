@@ -8,7 +8,7 @@
 //! UI thread copies them out.
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -102,6 +102,30 @@ fn api() -> &'static Api {
     API.get().expect("libVLC is loaded before any call")
 }
 
+// The duration probe uses two calls that are looked up separately. A libVLC without them
+// only leaves durations unknown; playback keeps working.
+type MediaParse = unsafe extern "C" fn(*mut c_void);
+type MediaDuration = unsafe extern "C" fn(*mut c_void) -> i64;
+
+struct ProbeApi {
+    parse: Option<MediaParse>,
+    duration: Option<MediaDuration>,
+}
+
+static PROBE: OnceLock<ProbeApi> = OnceLock::new();
+
+fn probe_load(module: *mut c_void) -> ProbeApi {
+    let parse = winapi::proc_address(module, "libvlc_media_parse");
+    let duration = winapi::proc_address(module, "libvlc_media_get_duration");
+    // SAFETY: both exports have the C signatures declared above.
+    unsafe {
+        ProbeApi {
+            parse: (!parse.is_null()).then(|| std::mem::transmute::<*mut c_void, MediaParse>(parse)),
+            duration: (!duration.is_null()).then(|| std::mem::transmute::<*mut c_void, MediaDuration>(duration)),
+        }
+    }
+}
+
 /// Loads libvlc.dll from the program folder once. Every failure has a message the
 /// member can act on; the Windows error code goes to the log only.
 pub fn load_libvlc() -> Result<(), String> {
@@ -134,6 +158,7 @@ pub fn load_libvlc() -> Result<(), String> {
         "libvlc.dll is not the expected VLC 3.0 build. Use the zip from the Releases page.".to_string()
     })?;
     let _ = API.set(api);
+    let _ = PROBE.set(probe_load(module));
     diag::log(&format!("libVLC loaded from {}", dll.display()));
     Ok(())
 }
@@ -226,6 +251,59 @@ fn last_vlc_error() -> String {
         }
         CStr::from_ptr(p).to_string_lossy().into_owned()
     }
+}
+
+/// Reads the length of one file on a probe thread. Opening and parsing are synchronous calls.
+fn read_length(inst: *mut c_void, path: &Path) -> Option<i64> {
+    let probe = PROBE.get()?;
+    let (parse, duration) = (probe.parse?, probe.duration?);
+    let cpath = CString::new(path.to_string_lossy().as_bytes()).ok()?;
+    let media = unsafe { (api().libvlc_media_new_path)(inst, cpath.as_ptr()) };
+    if media.is_null() {
+        return None;
+    }
+    let ms = unsafe {
+        parse(media);
+        let ms = duration(media);
+        (api().libvlc_media_release)(media);
+        ms
+    };
+    // libVLC reports -1 when the length is not known.
+    (ms > 0).then_some(ms)
+}
+
+/// Reads the lengths of files with libVLC. Meant for a worker thread. Each file gets `timeout`;
+/// a file that does not answer in time is reported as None. Its call is still running, so the
+/// instance it uses is kept alive and a fresh instance takes over for the next file.
+pub fn probe_lengths(paths: &[PathBuf], timeout: Duration, mut report: impl FnMut(&Path, Option<i64>)) -> Result<(), String> {
+    load_libvlc()?;
+    let usable = PROBE.get().is_some_and(|p| p.parse.is_some() && p.duration.is_some());
+    if !usable {
+        return Err("libVLC has no duration calls in this build.".into());
+    }
+    let new_instance = || Instance::new(&["--intf=dummy", "--no-video", "--no-audio", "--quiet"]);
+    let mut inst = new_instance()?;
+    for path in paths {
+        let raw = inst.raw as usize;
+        let (tx, rx) = mpsc::channel::<Option<i64>>();
+        let owned = path.clone();
+        let spawned = std::thread::Builder::new().name("vlc-probe".into()).spawn(move || {
+            let _ = tx.send(read_length(raw as *mut c_void, &owned));
+        });
+        if spawned.is_err() {
+            report(path.as_path(), None);
+            continue;
+        }
+        match rx.recv_timeout(timeout) {
+            Ok(ms) => report(path.as_path(), ms),
+            Err(_) => {
+                report(path.as_path(), None);
+                std::mem::forget(inst);
+                inst = new_instance()?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub struct Instance {

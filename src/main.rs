@@ -39,7 +39,16 @@ thread_local! {
     static SCAN_GEN: Cell<u64> = const { Cell::new(0) };
     /// Durations already read, so a new scan does not read the same file again.
     static DURATIONS: RefCell<HashMap<PathBuf, i64>> = RefCell::new(HashMap::new());
+    /// The files of the last library scan with their lengths, so a probe batch can refresh the rows.
+    static SHOWN: RefCell<Vec<(PathBuf, Option<i64>)>> = const { RefCell::new(Vec::new()) };
 }
+
+/// Longest wait for libVLC to report one file's length before that file is left without one.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Lengths are sent to the UI in batches of this size while the probe runs.
+const PROBE_BATCH: usize = 20;
+/// At most this many files per scan are probed with libVLC.
+const MAX_PROBES: usize = 500;
 
 /// Headless checks used by CI. `--selftest` starts libVLC and prints its version.
 /// `--selftest <file>` also plays the file for about two seconds with dummy outputs.
@@ -745,6 +754,26 @@ fn ui_cases() -> Vec<UiCase> {
             quits: false,
         },
         UiCase {
+            name: "Library: libVLC reads the length of the mkv file",
+            act: |_: &MainWindow, _: &Rc<RefCell<App>>| 0,
+            check: |ui: &MainWindow, a: &Rc<RefCell<App>>, _: i64| {
+                let items = ui.get_items();
+                let dur = (0..items.row_count())
+                    .filter_map(|i| items.row_data(i))
+                    .find(|r| r.title.contains("Second"))
+                    .map(|r| r.dur.to_string())
+                    .unwrap_or_default();
+                let saved = a.borrow().cfg.durations.values().any(|ms| *ms > 0);
+                if dur.contains(':') && saved {
+                    Ok(format!("length {dur}, kept in settings"))
+                } else {
+                    Err(format!("length '{dur}', kept in settings: {saved}"))
+                }
+            },
+            wait_ms: 4000,
+            quits: false,
+        },
+        UiCase {
             name: "Equalizer: sliders set a band and clamp to 12 dB",
             act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
                 ui.invoke_eq_changed(3, 6.0);
@@ -975,6 +1004,8 @@ struct App {
 
 fn new_app(cfg: config::Config, queue: Vec<PathBuf>, demo: bool) -> Rc<RefCell<App>> {
     let speed = cfg.speed.min(SPEEDS.len() - 1);
+    // Lengths found in earlier sessions are known from the start.
+    DURATIONS.with(|d| d.borrow_mut().extend(cfg.durations.iter().map(|(k, v)| (PathBuf::from(k), *v))));
     Rc::new(RefCell::new(App {
         player: None,
         inst: None,
@@ -1028,6 +1059,8 @@ fn start_scan(ui: &MainWindow, app: &Rc<RefCell<App>>, folders: Vec<String>, cru
                 (p, dur)
             })
             .collect();
+        let missing: Vec<PathBuf> = found.iter().filter(|(_, d)| d.is_none()).map(|(p, _)| p.clone()).take(MAX_PROBES).collect();
+        let probe_weak = weak.clone();
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else {
                 return;
@@ -1037,7 +1070,75 @@ fn start_scan(ui: &MainWindow, app: &Rc<RefCell<App>>, folders: Vec<String>, cru
                 apply_scan(&ui, &app, generation, found, &crumbs);
             }
         });
+        probe_in_background(probe_weak, generation, missing);
     });
+}
+
+/// Asks libVLC for the lengths the header could not give. Runs on the scan thread, after the
+/// grid has been shown, so the list fills in as the lengths arrive.
+fn probe_in_background(weak: slint::Weak<MainWindow>, generation: u64, missing: Vec<PathBuf>) {
+    if missing.is_empty() {
+        return;
+    }
+    let mut batch: Vec<(PathBuf, Option<i64>)> = Vec::new();
+    let result = vlc::probe_lengths(&missing, PROBE_TIMEOUT, |path, ms| {
+        batch.push((path.to_path_buf(), ms));
+        if batch.len() >= PROBE_BATCH {
+            send_probed(&weak, generation, std::mem::take(&mut batch));
+        }
+    });
+    if let Err(e) = result {
+        diag::log(&format!("lengths were not read with libVLC: {e}"));
+    }
+    send_probed(&weak, generation, batch);
+}
+
+fn send_probed(weak: &slint::Weak<MainWindow>, generation: u64, items: Vec<(PathBuf, Option<i64>)>) {
+    if items.is_empty() {
+        return;
+    }
+    let weak = weak.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = weak.upgrade() {
+            apply_probed(&ui, generation, items);
+        }
+    });
+}
+
+/// UI thread. Shows the lengths that were found and keeps them in the settings file.
+fn apply_probed(ui: &MainWindow, generation: u64, items: Vec<(PathBuf, Option<i64>)>) {
+    if SCAN_GEN.with(|g| g.get()) != generation {
+        return; // a newer scan has started
+    }
+    let found: Vec<(PathBuf, i64)> = items.into_iter().filter_map(|(p, ms)| ms.map(|ms| (p, ms))).collect();
+    if found.is_empty() {
+        return;
+    }
+    DURATIONS.with(|d| {
+        let mut d = d.borrow_mut();
+        for (p, ms) in &found {
+            d.insert(p.clone(), *ms);
+        }
+    });
+    let rows: Vec<Row> = SHOWN.with(|shown| {
+        let mut shown = shown.borrow_mut();
+        for (p, ms) in &found {
+            if let Some(entry) = shown.iter_mut().find(|(q, _)| q == p) {
+                entry.1 = Some(*ms);
+            }
+        }
+        shown.iter().map(|(p, dur)| (library::title_of(p), library::folder_of(p), dur.map(fmt_dur).unwrap_or_default())).collect()
+    });
+    set_items(ui, &rows);
+    if let Some(app) = APP.with(|s| s.borrow().clone()) {
+        {
+            let mut st = app.borrow_mut();
+            for (p, ms) in &found {
+                st.cfg.durations.insert(p.display().to_string(), *ms);
+            }
+        }
+        save(&app);
+    }
 }
 
 /// Runs on the UI thread with the scan result.
@@ -1053,6 +1154,7 @@ fn apply_scan(ui: &MainWindow, app: &Rc<RefCell<App>>, generation: u64, found: V
             }
         }
     });
+    SHOWN.with(|s| *s.borrow_mut() = found.clone());
     let mut paths = Vec::with_capacity(found.len());
     let mut rows: Vec<Row> = Vec::with_capacity(found.len());
     for (p, dur) in found {

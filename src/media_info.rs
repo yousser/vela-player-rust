@@ -42,8 +42,20 @@ fn u64_at(b: &[u8], i: usize) -> u64 {
     u64::from_be_bytes([b[i], b[i + 1], b[i + 2], b[i + 3], b[i + 4], b[i + 5], b[i + 6], b[i + 7]])
 }
 
+/// True for the extensions whose header this module reads. Other containers, even if they
+/// happen to contain MP4 data, are left to libVLC.
+pub fn is_mp4_family(path: &Path) -> bool {
+    matches!(
+        path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).as_deref(),
+        Some("mp4") | Some("m4v") | Some("mov")
+    )
+}
+
 /// Length in milliseconds, or None when the file has no readable movie header.
 pub fn mp4_duration_ms(path: &Path) -> Option<i64> {
+    if !is_mp4_family(path) {
+        return None;
+    }
     let mut f = File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
     let (moov_start, moov_end) = find_box(&mut f, 0, len, b"moov")?;
@@ -84,6 +96,23 @@ mod tests {
         let got = mp4_duration_ms(&path);
         let _ = std::fs::remove_file(&path);
         assert_eq!(got, Some(8000));
+    }
+
+    #[test]
+    fn other_extensions_skip_the_header_read() {
+        assert!(is_mp4_family(Path::new("a/Movie.MP4")));
+        assert!(is_mp4_family(Path::new("clip.mov")));
+        assert!(!is_mp4_family(Path::new("clip.mkv")));
+        let mut bytes = ((8 + 8 + 100) as u32).to_be_bytes().to_vec();
+        bytes.extend_from_slice(b"moov");
+        bytes.extend_from_slice(&((8 + 100) as u32).to_be_bytes());
+        bytes.extend_from_slice(b"mvhd");
+        bytes.extend_from_slice(&[0u8; 100]);
+        let path = std::env::temp_dir().join(format!("vela-mkv-test-{}.mkv", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let got = mp4_duration_ms(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(got, None);
     }
 
     #[test]
