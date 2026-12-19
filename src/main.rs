@@ -478,7 +478,6 @@ fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
         }
     });
 
-    let weak = ui.as_weak();
     // Frameless window: the title bar and the edges do what the system frame would do.
     let weak = ui.as_weak();
     ui.on_start_drag(move || {
@@ -523,6 +522,7 @@ fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
         }
     });
 
+    let weak = ui.as_weak();
     ui.on_toggle_fullscreen(move || {
         if let Some(ui) = weak.upgrade() {
             let on = !ui.get_fullscreen();
