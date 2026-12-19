@@ -21,12 +21,12 @@ $unicodeFolder = "Vela Cold Gate " + [char]0x00E9 + " " + [char]0x6D4B + [char]0
 $plain = "VelaColdControl"
 $unicodeClip = "clip " + [char]0x00E9 + ".mp4"
 $cases = @(
-    @{ Name = "no plugin cache"; Folder = $spaced; Clip = "clip.mp4"; Cache = "remove"; Kind = "gate" },
-    @{ Name = "invalid plugin cache"; Folder = $spaced; Clip = "clip.mp4"; Cache = "garbage"; Kind = "gate" },
-    @{ Name = "packaged plugin cache"; Folder = $spaced; Clip = "clip.mp4"; Cache = "keep"; Kind = "gate" },
-    @{ Name = "plain folder control"; Folder = $plain; Clip = "clip.mp4"; Cache = "keep"; Kind = "gate" },
-    @{ Name = "non-ASCII folder"; Folder = $unicodeFolder; Clip = "clip.mp4"; Cache = "keep"; Kind = "gate" },
-    @{ Name = "non-ASCII clip name"; Folder = $plain; Clip = $unicodeClip; Cache = "keep"; Kind = "gate" }
+    @{ Name = "no plugin cache"; Folder = $spaced; Clip = "clip.mp4"; Cache = "remove" },
+    @{ Name = "invalid plugin cache"; Folder = $spaced; Clip = "clip.mp4"; Cache = "garbage" },
+    @{ Name = "packaged plugin cache"; Folder = $spaced; Clip = "clip.mp4"; Cache = "keep" },
+    @{ Name = "plain folder control"; Folder = $plain; Clip = "clip.mp4"; Cache = "keep" },
+    @{ Name = "non-ASCII folder"; Folder = $unicodeFolder; Clip = "clip.mp4"; Cache = "keep" },
+    @{ Name = "non-ASCII clip name"; Folder = $plain; Clip = $unicodeClip; Cache = "keep" }
 )
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 $failed = 0
@@ -70,15 +70,7 @@ foreach ($c in $cases) {
         Write-Output "::notice title=cold gate ${slug}::$info"
         if ($null -eq $gap) { throw "the app did not report its UI gap ($info)" }
         if ($gap -gt $GapLimitMs) { throw "UI gap $gap ms is over $GapLimitMs ms ($info)" }
-        if ($c.Kind -eq "gate") {
-            if ($proc.ExitCode -ne 0 -or $text -notmatch "window played") { throw "playback check failed ($info)" }
-        } else {
-            if ($proc.ExitCode -eq 6) {
-                Write-Output "::warning title=known limit ${slug}::no video frames for this file name or folder (not fixed yet); UI gap $gap ms"
-            } elseif ($proc.ExitCode -ne 0) {
-                throw "unexpected exit code $($proc.ExitCode) ($info)"
-            }
-        }
+        if ($proc.ExitCode -ne 0 -or $text -notmatch "window played") { throw "playback check failed ($info)" }
     } catch {
         $failed++
         if ($appLog -and (Test-Path $appLog)) { Copy-Item -Path $appLog -Destination (Join-Path $LogDir "$slug.log") -Force -ErrorAction SilentlyContinue }
@@ -88,4 +80,4 @@ foreach ($c in $cases) {
 }
 foreach ($c in $cases) { Remove-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP $c.Folder) -ErrorAction SilentlyContinue }
 if ($failed -gt 0) { throw "cold start gate failed in $failed of $($cases.Count) cases" }
-Write-Output "cold gate: all $($cases.Count) cases passed (known limits reported as warnings)"
+Write-Output "cold gate: all $($cases.Count) cases passed"
