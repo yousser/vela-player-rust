@@ -3,12 +3,8 @@
 #   1. no plugin cache (plugins.dat removed)
 #   2. invalid plugin cache (plugins.dat holds garbage)
 #   3. the packaged plugin cache, after the zip round trip
-# and a plain-folder control. Each must exit 0 (window played) and keep the largest UI-thread
-# gap at or under 250 ms (the app prints "max UI gap N ms").
-#
-# Known limit, reported as a warning and not a failure: when the folder or the clip file name
-# has non-ASCII characters, the app's window moves fine but libVLC plays no video frames
-# (the app exits 6). Those two cases still have to keep the UI gap under 250 ms.
+# a plain-folder control, and two non-ASCII cases (folder name, clip file name). Each must exit 0
+# (window played) and keep the largest UI-thread gap at or under 250 ms ("max UI gap N ms").
 #
 # Each case writes one ::notice annotation with the app's report and the libVLC steps from
 # its log. A failing case writes ::error and its app log is kept in LogDir for upload.
@@ -24,14 +20,13 @@ $spaced = "Vela Cold Gate 1"
 $unicodeFolder = "Vela Cold Gate " + [char]0x00E9 + " " + [char]0x6D4B + [char]0x8BD5
 $plain = "VelaColdControl"
 $unicodeClip = "clip " + [char]0x00E9 + ".mp4"
-# Kind "known" means playback without frames is the documented limit (exit 6 is a warning).
 $cases = @(
     @{ Name = "no plugin cache"; Folder = $spaced; Clip = "clip.mp4"; Cache = "remove"; Kind = "gate" },
     @{ Name = "invalid plugin cache"; Folder = $spaced; Clip = "clip.mp4"; Cache = "garbage"; Kind = "gate" },
     @{ Name = "packaged plugin cache"; Folder = $spaced; Clip = "clip.mp4"; Cache = "keep"; Kind = "gate" },
     @{ Name = "plain folder control"; Folder = $plain; Clip = "clip.mp4"; Cache = "keep"; Kind = "gate" },
-    @{ Name = "known limit non-ASCII folder"; Folder = $unicodeFolder; Clip = "clip.mp4"; Cache = "keep"; Kind = "known" },
-    @{ Name = "known limit non-ASCII clip name"; Folder = $plain; Clip = $unicodeClip; Cache = "keep"; Kind = "known" }
+    @{ Name = "non-ASCII folder"; Folder = $unicodeFolder; Clip = "clip.mp4"; Cache = "keep"; Kind = "gate" },
+    @{ Name = "non-ASCII clip name"; Folder = $plain; Clip = $unicodeClip; Cache = "keep"; Kind = "gate" }
 )
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 $failed = 0
@@ -57,7 +52,10 @@ foreach ($c in $cases) {
         $errFile = Join-Path $env:RUNNER_TEMP "cold-$id.err.txt"
         $exe = Join-Path $dir "vela-player.exe"
         $appLog = Join-Path $dir "vela-player.log"
-        $proc = Start-Process -FilePath $exe -ArgumentList @("--selftest-cold", $clipCopy) -Wait -PassThru -NoNewWindow `
+        # Start-Process joins array arguments with spaces and does not quote them, so a clip path
+        # with spaces must be wrapped in quotes here (otherwise the app gets a cut-off path).
+        $quotedClip = '"' + $clipCopy + '"'
+        $proc = Start-Process -FilePath $exe -ArgumentList @("--selftest-cold", $quotedClip) -Wait -PassThru -NoNewWindow `
             -RedirectStandardOutput $outFile -RedirectStandardError $errFile
         $text = ""
         if (Test-Path $outFile) { $text = Get-Content $outFile -Raw }
