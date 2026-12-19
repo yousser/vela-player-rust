@@ -23,6 +23,12 @@ if (Test-Path $outFile) { $text = Get-Content $outFile -Raw }
 $errText = ""
 if (Test-Path $errFile) { $errText = Get-Content $errFile -Raw }
 if ($text) { Write-Output $text.TrimEnd() }
+# Failed rows also become workflow error annotations, so the reason is visible without the log.
+if ($text) {
+    foreach ($row in ($text -split "`n")) {
+        if ($row -match "FAIL" -and $row -notmatch "self-test:") { Write-Output ("::error title=" + (Split-Path $Exe -Leaf) + "::" + $row.Trim()) }
+    }
+}
 if ($errText) { Write-Output "stderr: $($errText.TrimEnd())" }
 if ($proc.ExitCode -ne 0) { throw "$(Split-Path $Exe -Leaf) $($Arguments -join ' ') exited with code $($proc.ExitCode)" }
 if ($Expect -and -not ($text -match $Expect)) { throw "output of $(Split-Path $Exe -Leaf) did not contain '$Expect'" }
