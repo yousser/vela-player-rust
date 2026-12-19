@@ -175,33 +175,37 @@ fn selftest_window(file: Option<&str>) -> i32 {
     code.get()
 }
 
-/// Window pixels (100% scale) of the controls the UI self-test clicks. Taken from ui/app.slint:
-/// title bar boxes 44px wide at y 0..36, icon rail buttons 32px at x 9 (rail starts at y 36),
-/// bottom bar at y 848..900, library cards 202x114 starting at (332, 110).
+/// Window pixels (100% scale) of the controls the UI self-test clicks, for the 1126 x 720 window.
+/// Taken from ui/app.slint: title bar boxes 44px wide at y 0..34, icon rail buttons 32px at x 9
+/// (rail starts at y 34), bottom bar 50px high (y 670..720), library cards 202x114 at (330, 108).
 mod at {
-    pub const CARD0: (f32, f32) = (433.0, 167.0);
-    pub const RAIL_HOME: (f32, f32) = (25.0, 63.0);
-    pub const RAIL_MUSIC: (f32, f32) = (25.0, 147.0);
-    pub const RAIL_NETWORK: (f32, f32) = (25.0, 189.0);
-    pub const RAIL_PLAYLISTS: (f32, f32) = (25.0, 231.0);
-    pub const RAIL_RECENT: (f32, f32) = (25.0, 273.0);
-    pub const PLAY: (f32, f32) = (69.0, 874.0);
-    pub const SEEK: (f32, f32) = (636.0, 874.0);
-    pub const VOLUME: (f32, f32) = (1200.0, 874.0);
-    pub const MUTE: (f32, f32) = (1160.0, 874.0);
-    pub const QUICK: (f32, f32) = (1379.0, 874.0);
-    pub const LIST: (f32, f32) = (1415.0, 874.0);
-    pub const EQ: (f32, f32) = (1306.0, 874.0);
-    pub const SUBTITLES: (f32, f32) = (1343.0, 874.0);
-    pub const TITLE_MIN: (f32, f32) = (1286.0, 18.0);
-    pub const TITLE_MAX: (f32, f32) = (1330.0, 18.0);
-    pub const TITLE_FULL: (f32, f32) = (1374.0, 18.0);
-    pub const TITLE_CLOSE: (f32, f32) = (1418.0, 18.0);
-    pub const SET_GENERAL: (f32, f32) = (332.0, 178.0);
-    pub const SET_CLOSE: (f32, f32) = (1142.0, 107.0);
-    pub const SET_LIGHT: (f32, f32) = (644.0, 197.0);
-    pub const SET_DARK: (f32, f32) = (534.0, 197.0);
+    pub const CARD0: (f32, f32) = (431.0, 165.0);
+    pub const RAIL_HOME: (f32, f32) = (25.0, 61.0);
+    pub const RAIL_MUSIC: (f32, f32) = (25.0, 145.0);
+    pub const RAIL_NETWORK: (f32, f32) = (25.0, 187.0);
+    pub const RAIL_TV: (f32, f32) = (25.0, 229.0);
+    pub const RAIL_PLAYLISTS: (f32, f32) = (25.0, 271.0);
+    pub const RAIL_RECENT: (f32, f32) = (25.0, 313.0);
+    pub const PLAY: (f32, f32) = (69.0, 696.0);
+    pub const SEEK: (f32, f32) = (479.0, 696.0);
+    pub const VOLUME: (f32, f32) = (912.0, 696.0);
+    pub const MUTE: (f32, f32) = (846.0, 696.0);
+    pub const QUICK: (f32, f32) = (1065.0, 696.0);
+    pub const LIST: (f32, f32) = (1101.0, 696.0);
+    pub const EQ: (f32, f32) = (992.0, 696.0);
+    pub const SUBTITLES: (f32, f32) = (1029.0, 696.0);
+    pub const TITLE_MIN: (f32, f32) = (972.0, 17.0);
+    pub const TITLE_MAX: (f32, f32) = (1016.0, 17.0);
+    pub const TITLE_FULL: (f32, f32) = (1060.0, 17.0);
+    pub const TITLE_CLOSE: (f32, f32) = (1104.0, 17.0);
+    pub const SET_GENERAL: (f32, f32) = (175.0, 148.0);
+    pub const SET_CLOSE: (f32, f32) = (985.0, 77.0);
+    pub const SET_LIGHT: (f32, f32) = (487.0, 167.0);
+    pub const SET_DARK: (f32, f32) = (377.0, 167.0);
 }
+
+/// Rail and bottom bar glyph box in logical px (the 24 px icon scaled so its glyph is about 14 px).
+const RAIL_GLYPH_PX: f32 = 18.7;
 
 /// The file list the open-files button gets in the UI self-test (the native dialog would block CI).
 static TEST_PICK: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
@@ -600,10 +604,11 @@ fn ui_cases() -> Vec<UiCase> {
             quits: false,
         },
         UiCase {
-            name: "Icon rail: music, network, playlists, recent",
+            name: "Icon rail: music, network, TV, playlists, recent",
             act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
                 click(ui, at::RAIL_MUSIC);
                 click(ui, at::RAIL_NETWORK);
+                click(ui, at::RAIL_TV);
                 click(ui, at::RAIL_PLAYLISTS);
                 click(ui, at::RAIL_RECENT);
                 0
@@ -926,6 +931,10 @@ fn selftest_ui(file: Option<&str>) -> i32 {
     let app = new_app(config::load(), files, false);
     wire(&ui, &app);
     let _tick = start_timer(&ui, &app);
+    // The default window size and the rail glyph size, logged for the fidelity record.
+    let logical = ui.window().size().to_logical(ui.window().scale_factor());
+    say(format_args!("UI self-test: default window {:.0} x {:.0} logical px (design 1126 x 720)", logical.width, logical.height));
+    say(format_args!("UI self-test: rail glyph box {RAIL_GLYPH_PX:.1} px (design 18.7 px, glyph about 14 px)"));
 
     let cases = ui_cases();
     let total = cases.len();
@@ -1462,6 +1471,9 @@ fn window_hooks(ui: &MainWindow, app: &Rc<RefCell<App>>) {
         HOOKED.with(|h| h.set(true));
     }
     winapi::set_metrics(ui.window().scale_factor(), ui.get_fullscreen());
+    if let Some(hwnd) = hwnd_of(ui) {
+        winapi::update_window_frame(hwnd);
+    }
     let dropped = DROPPED.with(|d| std::mem::take(&mut *d.borrow_mut()));
     if dropped.is_empty() {
         return;
@@ -1718,7 +1730,7 @@ fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     let weak = ui.as_weak();
     ui.on_rail(move |idx| {
         if let Some(ui) = weak.upgrade() {
-            let text = if (2..=5).contains(&idx) { "This section is not built yet" } else { "" };
+            let text = if (2..=6).contains(&idx) { "This section is not built yet" } else { "" };
             ui.set_status(SharedString::from(text));
         }
     });
@@ -1775,7 +1787,7 @@ fn screenshot(out: &str, screen: &str) -> Result<(), Box<dyn std::error::Error>>
         let Some(ui) = weak.upgrade() else {
             return;
         };
-        ui.window().set_size(slint::PhysicalSize::new(1440, 900));
+        ui.window().set_size(slint::PhysicalSize::new(1126, 720));
         match ui.window().take_snapshot() {
             Ok(buf) => {
                 let (w, h) = (buf.width(), buf.height());

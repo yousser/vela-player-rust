@@ -83,9 +83,9 @@ const SWP_FRAMECHANGED: u32 = 0x0020;
 /// Window procedure that was in place before ours (winit's), called for every other message.
 static OLD_PROC: AtomicIsize = AtomicIsize::new(0);
 static INSTALLED: AtomicBool = AtomicBool::new(false);
-/// Sizes in physical pixels, set from the Slint layout (36 px title bar, 176 px of window
+/// Sizes in physical pixels, set from the Slint layout (34 px title bar, 176 px of window
 /// buttons, 6 px resize edge) times the window scale factor.
-static CAPTION_PX: AtomicI32 = AtomicI32::new(36);
+static CAPTION_PX: AtomicI32 = AtomicI32::new(34);
 static BUTTONS_PX: AtomicI32 = AtomicI32::new(176);
 static EDGE_PX: AtomicI32 = AtomicI32::new(6);
 /// Fullscreen windows have no resize edges.
@@ -149,10 +149,60 @@ pub fn install_frameless(window: isize) {
 /// fullscreen is picked up within one tick.
 pub fn set_metrics(scale: f32, fullscreen: bool) {
     let px = |logical: f32| (logical * scale).round() as i32;
-    CAPTION_PX.store(px(36.0), Ordering::SeqCst);
+    CAPTION_PX.store(px(34.0), Ordering::SeqCst);
     BUTTONS_PX.store(px(176.0), Ordering::SeqCst);
     EDGE_PX.store(px(6.0), Ordering::SeqCst);
     FULLSCREEN.store(fullscreen, Ordering::SeqCst);
+}
+
+/// Last state given to DWM: 0 normal, 1 maximized, -1 not set yet.
+static CORNER_STATE: AtomicI32 = AtomicI32::new(-1);
+
+#[repr(C)]
+struct Margins {
+    left: i32,
+    right: i32,
+    top: i32,
+    bottom: i32,
+}
+
+/// Asks Windows 11 for the native rounded corners and a thin border, through dwmapi.dll,
+/// loaded by name so that older Windows versions still start. Every failure is ignored:
+/// the window then simply has square corners. Called every UI tick; it only calls DWM
+/// when the window goes between normal and maximized (a maximized window has square corners).
+pub fn update_window_frame(window: isize) {
+    if window == 0 {
+        return;
+    }
+    // SAFETY: the handle is the live window; every pointer passed to DWM points to a local
+    // value that lives across the call; the function pointers come from dwmapi.dll.
+    unsafe {
+        let zoomed = IsZoomed(window as *mut c_void) != 0;
+        let state = if zoomed { 1 } else { 0 };
+        if CORNER_STATE.swap(state, Ordering::SeqCst) == state {
+            return;
+        }
+        let Ok(dll) = load_library(Path::new("dwmapi.dll")) else {
+            return;
+        };
+        let set = proc_address(dll, "DwmSetWindowAttribute");
+        if !set.is_null() {
+            let set: unsafe extern "system" fn(*mut c_void, u32, *const c_void, u32) -> i32 = std::mem::transmute(set);
+            // DWMWA_WINDOW_CORNER_PREFERENCE (33): 2 round, 1 square when maximized.
+            let corner: u32 = if zoomed { 1 } else { 2 };
+            set(window as *mut c_void, 33, &corner as *const u32 as *const c_void, 4);
+            // DWMWA_BORDER_COLOR (34): a thin grey border, COLORREF 0x00BBGGRR (60, 60, 60).
+            let border: u32 = 0x003C_3C3C;
+            set(window as *mut c_void, 34, &border as *const u32 as *const c_void, 4);
+        }
+        let extend = proc_address(dll, "DwmExtendFrameIntoClientArea");
+        if !extend.is_null() {
+            let extend: unsafe extern "system" fn(*mut c_void, *const Margins) -> i32 = std::mem::transmute(extend);
+            // A one pixel top margin keeps the shadow and the border drawn by Windows.
+            let margins = Margins { left: 0, right: 0, top: 1, bottom: 0 };
+            extend(window as *mut c_void, &margins);
+        }
+    }
 }
 
 /// Moves and resizes the window (used by the stress check).

@@ -53,15 +53,19 @@ component IconBtn inherits Rectangle {
     border-radius: 6px;
     background: ta.has-hover ? Pal.panel2 : transparent;
     Icon {
-        x: 4px;
-        y: 4px;
+        x: 6.6px;
+        y: 6.6px;
+        width: 18.7px;
+        height: 18.7px;
         commands: root.cmd;
         stroke: root.on ? Pal.accent : Pal.text2;
         fill: root.filled ? (root.on ? Pal.accent : Pal.text2) : transparent;
     }
     Icon {
-        x: 4px;
-        y: 4px;
+        x: 6.6px;
+        y: 6.6px;
+        width: 18.7px;
+        height: 18.7px;
         commands: root.fill-cmd;
         stroke: transparent;
         fill: root.on ? Pal.accent : Pal.text2;
@@ -299,8 +303,8 @@ component NavRow inherits Rectangle {
 
 export component MainWindow inherits Window {
     title: "Vela Player";
-    width: 1440px;
-    height: 900px;
+    width: 1126px;
+    height: 720px;
     no-frame: true;
     background: Pal.bg;
 
@@ -350,10 +354,10 @@ export component MainWindow inherits Window {
     callback close-app();
     callback rail(int);
 
-    property <length> rail-w: 52px;
+    property <length> rail-w: 50px;
     property <length> side-w: 250px;
-    property <length> bar-h: 52px;
-    property <length> top-h: 36px;
+    property <length> bar-h: 50px;
+    property <length> top-h: 34px;
     property <int> nav-page: root.settings-page == 4 ? 2 : root.settings-page;
     in-out property <[string]> eq-labels: ["5.0 dB", "8.0 dB", "4.8 dB", "-5.6 dB", "-8.0 dB", "-3.2 dB", "4.0 dB", "8.8 dB", "11.2 dB", "11.2 dB", "11.2 dB"];
 
@@ -361,12 +365,12 @@ export component MainWindow inherits Window {
     Rectangle {
         x: 0; y: 0; width: root.width; height: root.top-h;
         background: Pal.bg;
-        Path { x: 6px; y: 6px; width: 22px; height: 22px; viewbox-x: 20; viewbox-y: 20; viewbox-width: 80; viewbox-height: 80; commands: "M22 60 A38 38 0 1 0 98 60 A38 38 0 1 0 22 60 Z"; fill: Pal.accent; stroke: transparent; }
-        Path { x: 6px; y: 6px; width: 22px; height: 22px; viewbox-x: 20; viewbox-y: 20; viewbox-width: 80; viewbox-height: 80; commands: "M50 38 C 62 50, 64 70, 50 82 L 82 60 Z"; fill: #141414; stroke: transparent; }
-        Icon { x: 36px; y: 6px; commands: Ico.menuBtn; stroke: Pal.muted; }
-        Icon { x: 64px; y: 6px; commands: Ico.sideToggle; stroke: Pal.muted; }
-        Icon { x: 106px; y: 6px; commands: Ico.crumbs; stroke: Pal.muted; }
-        Text { x: 134px; y: 0px; width: 240px; height: root.top-h; text: root.crumb; color: Pal.muted; font-size: 13px; vertical-alignment: center; overflow: elide; }
+        Path { x: 8px; y: 8px; width: 18px; height: 18px; viewbox-x: 20; viewbox-y: 20; viewbox-width: 80; viewbox-height: 80; commands: "M22 60 A38 38 0 1 0 98 60 A38 38 0 1 0 22 60 Z"; fill: Pal.accent; stroke: transparent; }
+        Path { x: 8px; y: 8px; width: 18px; height: 18px; viewbox-x: 20; viewbox-y: 20; viewbox-width: 80; viewbox-height: 80; commands: "M50 38 C 62 50, 64 70, 50 82 L 82 60 Z"; fill: #141414; stroke: transparent; }
+        Icon { x: 35.2px; y: 7.6px; width: 18.7px; height: 18.7px; commands: Ico.menuBtn; stroke: Pal.muted; }
+        Icon { x: 72.2px; y: 7.6px; width: 18.7px; height: 18.7px; commands: Ico.sideToggle; stroke: Pal.muted; }
+        Icon { x: 102.2px; y: 7.6px; width: 18.7px; height: 18.7px; commands: Ico.crumbs; stroke: Pal.muted; }
+        Text { x: 126px; y: 0px; width: 240px; height: root.top-h; text: root.crumb; color: Pal.muted; font-size: 13px; vertical-alignment: center; overflow: elide; }
         Text {
             x: 0px; y: 0px; width: root.width; height: root.top-h;
             text: (root.view == 1 && root.now-title != "") ? root.now-title : "Vela Player";
@@ -380,25 +384,25 @@ export component MainWindow inherits Window {
         Rectangle {
             x: root.width - 176px; y: 0px; width: 44px; height: root.top-h;
             background: min-ta.has-hover ? Pal.panel2 : transparent;
-            Icon { x: 10px; y: 6px; commands: Ico.minBtn; stroke: Pal.text2; }
+            Icon { x: 12.6px; y: 7.6px; width: 18.7px; height: 18.7px; commands: Ico.minBtn; stroke: Pal.text2; }
             min-ta := TouchArea { clicked => { root.minimize-window(); } }
         }
         Rectangle {
             x: root.width - 132px; y: 0px; width: 44px; height: root.top-h;
             background: max-ta.has-hover ? Pal.panel2 : transparent;
-            Icon { x: 10px; y: 6px; commands: Ico.maxBtn; stroke: Pal.text2; }
+            Icon { x: 12.6px; y: 7.6px; width: 18.7px; height: 18.7px; commands: Ico.maxBtn; stroke: Pal.text2; }
             max-ta := TouchArea { clicked => { root.toggle-maximize(); } }
         }
         Rectangle {
             x: root.width - 88px; y: 0px; width: 44px; height: root.top-h;
             background: full-ta.has-hover ? Pal.panel2 : transparent;
-            Icon { x: 10px; y: 6px; commands: Ico.fsBtn2; stroke: Pal.text2; }
+            Icon { x: 12.6px; y: 7.6px; width: 18.7px; height: 18.7px; commands: Ico.fsBtn2; stroke: Pal.text2; }
             full-ta := TouchArea { clicked => { root.toggle-fullscreen(); } }
         }
         Rectangle {
             x: root.width - 44px; y: 0px; width: 44px; height: root.top-h;
             background: close-ta.has-hover ? #c42b1c : transparent;
-            Icon { x: 10px; y: 6px; commands: Ico.closeBtn; stroke: close-ta.has-hover ? #ffffff : Pal.text2; }
+            Icon { x: 12.6px; y: 7.6px; width: 18.7px; height: 18.7px; commands: Ico.closeBtn; stroke: close-ta.has-hover ? #ffffff : Pal.text2; }
             close-ta := TouchArea { clicked => { root.close-app(); } }
         }
     }
@@ -407,14 +411,15 @@ export component MainWindow inherits Window {
     Rectangle {
         x: 0; y: root.top-h; width: root.rail-w; height: root.height - root.top-h - root.bar-h;
         background: Pal.bg;
-        Rectangle { x: 51px; width: 1px; height: parent.height; background: Pal.line; }
+        Rectangle { x: 49px; width: 1px; height: parent.height; background: Pal.line; }
         IconBtn { x: 9px; y: 11px; cmd: Ico.view-home; on: root.view == 0 && root.overlay == 0; clicked => { root.view = 0; root.rail(0); } }
         IconBtn { x: 9px; y: 53px; cmd: Ico.view-videos; fill-cmd: Ico.view-videos-fill; on: root.view == 1 && root.overlay == 0; clicked => { root.view = 1; root.rail(1); } }
         IconBtn { x: 9px; y: 95px; cmd: Ico.view-music; clicked => { root.rail(2); } }
         IconBtn { x: 9px; y: 137px; cmd: Ico.view-network; clicked => { root.rail(3); } }
-        IconBtn { x: 9px; y: 179px; cmd: Ico.view-playlists; fill-cmd: Ico.view-playlists-fill; clicked => { root.rail(4); } }
-        IconBtn { x: 9px; y: 221px; cmd: Ico.view-recent; clicked => { root.rail(5); } }
-        IconBtn { x: 9px; y: 263px; cmd: Ico.addBtn; clicked => { root.open-files(); } }
+        IconBtn { x: 9px; y: 179px; cmd: Ico.view-tv; clicked => { root.rail(6); } }
+        IconBtn { x: 9px; y: 221px; cmd: Ico.view-playlists; fill-cmd: Ico.view-playlists-fill; clicked => { root.rail(4); } }
+        IconBtn { x: 9px; y: 263px; cmd: Ico.view-recent; clicked => { root.rail(5); } }
+        IconBtn { x: 9px; y: 305px; cmd: Ico.addBtn; clicked => { root.open-files(); } }
     }
 
     // Side panel (250px): folder header and file list, shown in both views
@@ -693,7 +698,7 @@ export component MainWindow inherits Window {
         background: #99000000;
         TouchArea { }
         Rectangle {
-            x: 232px; y: 70px; width: 976px; height: 760px; border-radius: 6px; background: Pal.panel; clip: true;
+            x: (root.width - 976px) / 2; y: 40px; width: 976px; height: min(760px, root.height - 80px); border-radius: 6px; background: Pal.panel; clip: true;
             Rectangle {
                 x: 0; y: 0; width: 231px; height: parent.height; background: Pal.bg2;
                 Rectangle {

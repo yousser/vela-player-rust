@@ -200,6 +200,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "comparison failed" }
           Get-Content "dist\compare\fidelity.json"
 
+      - name: Compare with the member's real Windows 11 screenshot of the original (library)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -I tools\compare_real.py tools\ref\original-library-real-win11.jpg dist\shots\library.png dist\compare
+          if ($LASTEXITCODE -ne 0) { throw "real-screenshot comparison failed" }
+          if (-not (Test-Path "dist\compare\compare-library-real.png")) { throw "compare-library-real.png was not written" }
+
       - name: Publish the comparison images to the ci-preview branch (for reading results without logs)
         if: always() && github.ref == 'refs/heads/main'
         continue-on-error: true
@@ -263,4 +271,6 @@ jobs:
             dist/compare/compare-library.png
             dist/compare/compare-player.png
             dist/compare/compare-settings.png
+            dist/compare/compare-library-real.png
+            dist/compare/compare-library-real-diff.png
           body_path: dist/release-notes.md
