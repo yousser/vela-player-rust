@@ -70,6 +70,7 @@ libvlc_api! {
     libvlc_get_version: () -> *const c_char,
     libvlc_errmsg: () -> *const c_char,
     libvlc_media_new_path: (*mut c_void, *const c_char) -> *mut c_void,
+    libvlc_media_new_location: (*mut c_void, *const c_char) -> *mut c_void,
     libvlc_media_release: (*mut c_void) -> (),
     libvlc_media_player_new: (*mut c_void) -> *mut c_void,
     libvlc_media_player_release: (*mut c_void) -> (),
@@ -487,6 +488,17 @@ impl Player {
         self.open_inner(inst, path, ms.max(0))
     }
 
+    /// Starts a network stream (http, https, rtsp, rtmp or mms address) from the first line of `url`.
+    pub fn open_url(&self, inst: &Instance, url: &str) -> Result<(), String> {
+        let curl = CString::new(url.trim()).map_err(|_| "This address cannot be used.".to_string())?;
+        let media = unsafe { (api().libvlc_media_new_location)(inst.raw, curl.as_ptr()) };
+        if media.is_null() {
+            diag::log(&format!("libvlc_media_new_location failed: {}", last_vlc_error()));
+            return Err("This address could not be opened.".into());
+        }
+        self.start_media(media, -1)
+    }
+
     fn open_inner(&self, inst: &Instance, path: &Path, resume: i64) -> Result<(), String> {
         let cpath = CString::new(path.to_string_lossy().as_bytes()).map_err(|_| "This file name cannot be used.".to_string())?;
         let media = unsafe { (api().libvlc_media_new_path)(inst.raw, cpath.as_ptr()) };
@@ -494,6 +506,10 @@ impl Player {
             diag::log(&format!("libvlc_media_new_path failed for a file: {}", last_vlc_error()));
             return Err("This file could not be opened.".into());
         }
+        self.start_media(media, resume)
+    }
+
+    fn start_media(&self, media: *mut c_void, resume: i64) -> Result<(), String> {
         if let Ok(mut e) = self.cache.error.lock() {
             *e = None;
         }

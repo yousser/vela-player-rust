@@ -331,9 +331,11 @@ export component MainWindow inherits Window {
     in-out property <string> speed-text: "1x";
     in-out property <string> status: "";
     in-out property <string> search-text: "";
-    in-out property <string> crumb: "Library";
+    in-out property <string> crumb: "Videos";
     in-out property <[string]> crumbs: [];
     in-out property <string> count-text: "";
+    in-out property <string> net-url: "";
+    in-out property <string> net-error: "";
 
     callback open-item(int);
     callback toggle-play();
@@ -353,6 +355,7 @@ export component MainWindow inherits Window {
     callback finish-onboarding(bool);
     callback close-app();
     callback rail(int);
+    callback open-network(string);
 
     property <length> rail-w: 50px;
     property <length> side-w: 250px;
@@ -412,8 +415,9 @@ export component MainWindow inherits Window {
         x: 0; y: root.top-h; width: root.rail-w; height: root.height - root.top-h - root.bar-h;
         background: Pal.bg;
         Rectangle { x: 49px; width: 1px; height: parent.height; background: Pal.line; }
-        IconBtn { x: 9px; y: 11px; cmd: Ico.view-home; on: root.view == 0 && root.overlay == 0; clicked => { root.view = 0; root.rail(0); } }
-        IconBtn { x: 9px; y: 53px; cmd: Ico.view-videos; fill-cmd: Ico.view-videos-fill; on: root.view == 1 && root.overlay == 0; clicked => { root.view = 1; root.rail(1); } }
+        IconBtn { x: 9px; y: 11px; cmd: Ico.view-home; clicked => { root.view = 0; root.rail(0); } }
+        // Videos is the library page (empty state or card grid); it is selected whenever no overlay is open
+        IconBtn { x: 9px; y: 53px; cmd: Ico.view-videos; fill-cmd: Ico.view-videos-fill; on: root.overlay == 0; clicked => { root.view = root.current >= 0 ? 1 : 0; root.rail(1); } }
         IconBtn { x: 9px; y: 95px; cmd: Ico.view-music; clicked => { root.rail(2); } }
         IconBtn { x: 9px; y: 137px; cmd: Ico.view-network; clicked => { root.rail(3); } }
         IconBtn { x: 9px; y: 179px; cmd: Ico.view-tv; clicked => { root.rail(6); } }
@@ -422,8 +426,8 @@ export component MainWindow inherits Window {
         IconBtn { x: 9px; y: 305px; cmd: Ico.addBtn; clicked => { root.open-files(); } }
     }
 
-    // Side panel (250px): folder header and file list, shown in both views
-    Rectangle {
+    // Side panel (250px): folder header and file list, player view only (the Videos page has none)
+    if root.view == 1: Rectangle {
         x: root.rail-w; y: root.top-h; width: root.side-w; height: root.height - root.top-h - root.bar-h;
         background: Pal.bg2;
         Rectangle { x: 249px; y: 0px; width: 1px; height: parent.height; background: Pal.line; }
@@ -455,17 +459,17 @@ export component MainWindow inherits Window {
 
     // Content area: library grid or player stage
     Rectangle {
-        x: root.rail-w + root.side-w; y: root.top-h;
-        width: root.width - root.rail-w - root.side-w;
+        x: root.rail-w + (root.view == 1 ? root.side-w : 0px); y: root.top-h;
+        width: root.width - root.rail-w - (root.view == 1 ? root.side-w : 0px);
         height: root.height - root.top-h - root.bar-h;
         background: root.view == 1 ? (Pal.light ? Pal.stage : #000000) : Pal.panel;
         clip: true;
 
-        // Library toolbar (56px): back, forward, breadcrumbs, count, sort, grid, search
-        if root.view == 0: Icon { x: 33px; y: 16px; commands: Ico.navBack; stroke: Pal.muted; }
-        if root.view == 0: Icon { x: 69px; y: 16px; commands: Ico.navFwd; stroke: Pal.dim; }
+        // Videos toolbar (56px): back, forward, title, sort, refresh, grid, search, more
+        if root.view == 0: Icon { x: 35.6px; y: 19.6px; width: 18.7px; height: 18.7px; commands: Ico.navBack; stroke: Pal.muted; }
+        if root.view == 0: Icon { x: 71.6px; y: 19.6px; width: 18.7px; height: 18.7px; commands: Ico.navFwd; stroke: Pal.dim; }
         if root.view == 0: Rectangle {
-            x: 106px; y: 12px; width: 600px; height: 32px;
+            x: 108px; y: 12px; width: 400px; height: 32px;
             HorizontalLayout {
                 spacing: 8px;
                 alignment: start;
@@ -474,7 +478,7 @@ export component MainWindow inherits Window {
                     Text {
                         text: c;
                         color: i == root.crumbs.length - 1 ? Pal.text : Pal.text2;
-                        font-size: 13px;
+                        font-size: 14px;
                         font-weight: i == root.crumbs.length - 1 ? 600 : 400;
                         vertical-alignment: center;
                     }
@@ -482,17 +486,41 @@ export component MainWindow inherits Window {
                 }
             }
         }
-        if root.view == 0: Btn { x: parent.width - 610px; y: 10px; width: 130px; height: 32px; label: "Add folder"; clicked => { root.add-folder(); } }
-        if root.view == 0: Text { x: parent.width - 440px; y: 20px; width: 60px; height: 16px; text: root.count-text; color: Pal.muted; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
-        if root.view == 0: Icon { x: parent.width - 365px; y: 16px; commands: Ico.sortBtn2; stroke: Pal.muted; }
-        if root.view == 0: Icon { x: parent.width - 329px; y: 16px; commands: Ico.viewToggle; stroke: Pal.muted; }
+        if root.view == 0 && root.crumbs.length == 0: Text { x: 108px; y: 12px; width: 400px; height: 32px; text: root.crumb; color: Pal.text; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+        if root.view == 0: Icon { x: parent.width - 398.4px; y: 19.6px; width: 18.7px; height: 18.7px; commands: Ico.sortBtn2; stroke: Pal.muted; }
+        if root.view == 0: Icon { x: parent.width - 362.4px; y: 19.6px; width: 18.7px; height: 18.7px; commands: Ico.refresh; stroke: Pal.muted; }
+        if root.view == 0: Icon { x: parent.width - 326.4px; y: 19.6px; width: 18.7px; height: 18.7px; commands: Ico.viewToggle; stroke: Pal.muted; }
         if root.view == 0: Rectangle {
-            x: parent.width - 296px; y: 12px; width: 230px; height: 32px; border-radius: 6px; background: Pal.panel2;
-            Icon { x: 4px; y: 4px; commands: Ico.search; stroke: Pal.muted; }
+            x: parent.width - 296px; y: 14px; width: 229px; height: 30px; border-radius: 6px; background: Pal.panel2;
+            Icon { x: 9px; y: 8px; width: 14px; height: 14px; commands: Ico.search; stroke: Pal.muted; }
             Text { x: 30px; width: 190px; height: parent.height; text: root.search-text == "" ? "Search" : root.search-text; color: Pal.muted; font-size: 13px; vertical-alignment: center; }
         }
-        if root.view == 0: Icon { x: parent.width - 57px; y: 16px; commands: Ico.moreBtn; stroke: Pal.muted; }
-        if root.view == 0: Rectangle { x: 15px; y: 56px; width: parent.width - 30px; height: 1px; background: Pal.panel2; }
+        if root.view == 0: Icon { x: parent.width - 54.4px; y: 19.6px; width: 18.7px; height: 18.7px; commands: Ico.moreBtn; stroke: Pal.muted; }
+        if root.view == 0: Rectangle { x: 13px; y: 56px; width: parent.width - 25px; height: 1px; background: Pal.panel2; }
+
+        // Empty state (no media yet): logo, two lines of text and three buttons, centred
+        if root.view == 0 && root.items.length == 0: Rectangle {
+            x: 0px; y: 0px; width: parent.width; height: parent.height;
+            Path { x: (parent.width - 86px) / 2; y: 248px; width: 86px; height: 86px; viewbox-x: 20; viewbox-y: 20; viewbox-width: 80; viewbox-height: 80; commands: "M22 60 A38 38 0 1 0 98 60 A38 38 0 1 0 22 60 Z"; fill: Pal.accent; stroke: transparent; }
+            Path { x: (parent.width - 86px) / 2; y: 248px; width: 86px; height: 86px; viewbox-x: 20; viewbox-y: 20; viewbox-width: 80; viewbox-height: 80; commands: "M50 38 C 62 50, 64 70, 50 82 L 82 60 Z"; fill: #141414; stroke: transparent; }
+            Text { x: 0px; y: 350px; width: parent.width; height: 24px; text: "No media yet"; color: Pal.text2; font-size: 18px; horizontal-alignment: center; vertical-alignment: center; }
+            Text { x: 0px; y: 386px; width: parent.width; height: 20px; text: "Add a media folder, drag files here or open a file."; color: Pal.muted; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+            Rectangle {
+                x: (parent.width - 372px) / 2; y: 418px; width: 92px; height: 32px; border-radius: 4px; background: Pal.accent;
+                Text { width: parent.width; height: parent.height; text: "Open files"; color: #141414; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea { clicked => { root.open-files(); } }
+            }
+            Rectangle {
+                x: (parent.width - 372px) / 2 + 100px; y: 418px; width: 130px; height: 32px; border-radius: 4px; background: add-ta.has-hover ? #333333 : Pal.panel2;
+                Text { width: parent.width; height: parent.height; text: "Add media folder"; color: Pal.text2; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                add-ta := TouchArea { clicked => { root.add-folder(); } }
+            }
+            Rectangle {
+                x: (parent.width - 372px) / 2 + 238px; y: 418px; width: 134px; height: 32px; border-radius: 4px; background: net-ta.has-hover ? #333333 : Pal.panel2;
+                Text { width: parent.width; height: parent.height; text: "Network stream..."; color: Pal.text2; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                net-ta := TouchArea { clicked => { root.net-error = ""; root.overlay = 3; } }
+            }
+        }
 
         // Library grid (card positions come from Rust, relative to this area)
         for item[i] in root.items: Rectangle {
@@ -656,29 +684,30 @@ export component MainWindow inherits Window {
         }
         IconBtn { x: 96px; y: 10px; cmd: Ico.nextBtn; fill-cmd: Ico.nextBtn-fill; clicked => { root.next-track(); } }
         Text {
-            x: 141px; y: 0px; width: 60px; height: parent.height;
+            x: 143px; y: 0px; width: 60px; height: parent.height;
             text: root.time-text; color: Pal.muted; font-size: 12px; vertical-alignment: center;
         }
         SeekBar {
-            x: 198px; y: 20px; width: parent.width - 564px;
+            x: 207px; y: 20px; width: parent.width - 611px;
             value: root.progress;
             changed(v) => { root.seek(v); }
         }
         Text {
-            x: parent.width - 372px; y: 0px; width: 64px; height: parent.height;
+            x: parent.width - 402px; y: 0px; width: 64px; height: parent.height;
             text: root.len-text; color: Pal.muted; font-size: 12px; horizontal-alignment: right; vertical-alignment: center;
         }
-        IconBtn { x: parent.width - 296px; y: 10px; cmd: Ico.volume; on: root.muted; clicked => { root.toggle-mute(); } }
+        IconBtn { x: parent.width - 324px; y: 10px; cmd: Ico.volume; on: root.muted; clicked => { root.toggle-mute(); } }
         VolBar {
-            x: parent.width - 259px; y: 20px; width: 90px;
+            x: parent.width - 286px; y: 20px; width: 90px;
             value: root.volume / 100;
             changed(v) => { root.volume = v * 100; root.set-volume(v * 100); }
         }
-        IconBtn { x: parent.width - 150px; y: 10px; cmd: Ico.eqBtn; clicked => { root.overlay = 2; root.settings-page = 4; } }
-        IconBtn { x: parent.width - 113px; y: 10px; cmd: Ico.subBtn; clicked => { root.overlay = 2; root.settings-page = 3; } }
+        IconBtn { x: parent.width - 185px; y: 10px; cmd: Ico.eqBtn; clicked => { root.overlay = 2; root.settings-page = 4; } }
+        IconBtn { x: parent.width - 149px; y: 10px; cmd: Ico.subBtn; clicked => { root.overlay = 2; root.settings-page = 3; } }
+        IconBtn { x: parent.width - 113px; y: 10px; cmd: Ico.setBtn; clicked => { root.overlay = 2; root.settings-page = 0; } }
         IconBtn {
-            x: parent.width - 77px; y: 10px; on: root.quick-open && root.view == 1;
-            cmd: Ico.setBtn;
+            x: parent.width - 76px; y: 10px; on: root.quick-open && root.view == 1;
+            cmd: Ico.queueBtn;
             clicked => {
                 if (root.view == 1) {
                     root.quick-open = !root.quick-open;
@@ -688,7 +717,47 @@ export component MainWindow inherits Window {
                 }
             }
         }
-        IconBtn { x: parent.width - 41px; y: 10px; cmd: Ico.listBtn; clicked => { root.open-files(); } }
+        IconBtn { x: parent.width - 40px; y: 10px; cmd: Ico.listBtn; clicked => { root.open-files(); } }
+    }
+
+    // Network stream dialog (opened from the empty state): one URL per line, played with the media player
+    if root.overlay == 3: Rectangle {
+        x: 0; y: 0; width: root.width; height: root.height;
+        background: #99000000;
+        TouchArea { }
+        Rectangle {
+            x: (root.width - 560px) / 2; y: (root.height - 316px) / 2; width: 560px; height: 316px;
+            border-radius: 8px; background: Pal.panel; border-width: 1px; border-color: Pal.line;
+            Text { x: 20px; y: 16px; width: 520px; height: 24px; text: "Open network stream"; color: Pal.text; font-size: 16px; font-weight: 600; vertical-alignment: center; }
+            Text { x: 20px; y: 56px; width: 520px; height: 18px; text: "Network URL"; color: Pal.text2; font-size: 13px; vertical-alignment: center; }
+            Text { x: 20px; y: 76px; width: 520px; height: 18px; text: "You can enter multiple links, one per line."; color: Pal.muted; font-size: 12px; vertical-alignment: center; }
+            Rectangle {
+                x: 20px; y: 100px; width: 520px; height: 112px; border-radius: 4px; background: Pal.track; clip: true;
+                url-in := TextInput {
+                    x: 10px; y: 8px; width: parent.width - 20px; height: parent.height - 16px;
+                    text <=> root.net-url;
+                    color: Pal.text; font-size: 13px;
+                    single-line: false;
+                    wrap: word-wrap;
+                }
+                Text {
+                    x: 10px; y: 8px; width: parent.width - 20px; height: 20px;
+                    visible: root.net-url == "";
+                    text: "e.g. https://www.example.com/stream.m3u8"; color: Pal.dim; font-size: 13px;
+                }
+            }
+            Text { x: 20px; y: 222px; width: 520px; height: 18px; text: root.net-error; color: #ff8a80; font-size: 12px; vertical-alignment: center; }
+            Rectangle {
+                x: 300px; y: 264px; width: 100px; height: 32px; border-radius: 4px; background: cancel-ta.has-hover ? #333333 : Pal.panel2;
+                Text { width: parent.width; height: parent.height; text: "Cancel"; color: Pal.text2; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                cancel-ta := TouchArea { clicked => { root.overlay = 0; } }
+            }
+            Rectangle {
+                x: 410px; y: 264px; width: 130px; height: 32px; border-radius: 4px; background: Pal.accent;
+                Text { width: parent.width; height: parent.height; text: "Open"; color: #141414; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                open-ta := TouchArea { clicked => { root.open-network(root.net-url); } }
+            }
+        }
     }
 
     // Settings overlay. Geometry measured from the original settings screen:

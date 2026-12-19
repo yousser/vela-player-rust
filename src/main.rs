@@ -112,8 +112,8 @@ fn selftest_window(file: Option<&str>) -> i32 {
     ui.set_volume(50.0);
     let rows = rows_for(&files);
     set_items(&ui, &rows);
-    set_library_meta(&ui, &["Library"], rows.len());
-    let app = new_app(config::load(), files, false);
+    set_library_meta(&ui, &["Videos"], rows.len());
+    let app = new_app(config::load(), files);
     wire(&ui, &app);
     let _tick = start_timer(&ui, &app);
     if !app.borrow().queue.is_empty() {
@@ -179,7 +179,10 @@ fn selftest_window(file: Option<&str>) -> i32 {
 /// Taken from ui/app.slint: title bar boxes 44px wide at y 0..34, icon rail buttons 32px at x 9
 /// (rail starts at y 34), bottom bar 50px high (y 670..720), library cards 202x114 at (330, 108).
 mod at {
-    pub const CARD0: (f32, f32) = (431.0, 165.0);
+    pub const CARD0: (f32, f32) = (175.0, 165.0);
+    pub const EMPTY_OPEN: (f32, f32) = (448.0, 468.0);
+    pub const EMPTY_ADD: (f32, f32) = (567.0, 468.0);
+    pub const EMPTY_NETWORK: (f32, f32) = (707.0, 468.0);
     pub const RAIL_HOME: (f32, f32) = (25.0, 61.0);
     pub const RAIL_MUSIC: (f32, f32) = (25.0, 145.0);
     pub const RAIL_NETWORK: (f32, f32) = (25.0, 187.0);
@@ -187,13 +190,14 @@ mod at {
     pub const RAIL_PLAYLISTS: (f32, f32) = (25.0, 271.0);
     pub const RAIL_RECENT: (f32, f32) = (25.0, 313.0);
     pub const PLAY: (f32, f32) = (69.0, 696.0);
-    pub const SEEK: (f32, f32) = (479.0, 696.0);
-    pub const VOLUME: (f32, f32) = (885.0, 696.0);
-    pub const MUTE: (f32, f32) = (846.0, 696.0);
-    pub const QUICK: (f32, f32) = (1065.0, 696.0);
-    pub const LIST: (f32, f32) = (1101.0, 696.0);
-    pub const EQ: (f32, f32) = (992.0, 696.0);
-    pub const SUBTITLES: (f32, f32) = (1029.0, 696.0);
+    pub const SEEK: (f32, f32) = (465.0, 696.0);
+    pub const VOLUME: (f32, f32) = (858.0, 696.0);
+    pub const MUTE: (f32, f32) = (818.0, 696.0);
+    pub const QUICK: (f32, f32) = (1066.0, 696.0);
+    pub const LIST: (f32, f32) = (1102.0, 696.0);
+    pub const EQ: (f32, f32) = (957.0, 696.0);
+    pub const SUBTITLES: (f32, f32) = (993.0, 696.0);
+    pub const SETTINGS: (f32, f32) = (1029.0, 696.0);
     pub const TITLE_MIN: (f32, f32) = (972.0, 17.0);
     pub const TITLE_MAX: (f32, f32) = (1016.0, 17.0);
     pub const TITLE_FULL: (f32, f32) = (1060.0, 17.0);
@@ -868,6 +872,72 @@ fn ui_cases() -> Vec<UiCase> {
             quits: false,
         },
         UiCase {
+            name: "Settings: gear button opens settings",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                click(ui, at::SETTINGS);
+                0
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                if ui.get_overlay() == 2 {
+                    Ok("settings open".into())
+                } else {
+                    Err(format!("overlay {}", ui.get_overlay()))
+                }
+            },
+            wait_ms: 0,
+            quits: false,
+        },
+        UiCase {
+            name: "Settings: Close button (from the gear)",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                click(ui, at::SET_CLOSE);
+                0
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                if ui.get_overlay() == 0 {
+                    Ok("settings closed".into())
+                } else {
+                    Err(format!("overlay {}", ui.get_overlay()))
+                }
+            },
+            wait_ms: 0,
+            quits: false,
+        },
+        UiCase {
+            name: "Network dialog: text without an address is refused",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                ui.invoke_open_network("hello there".into());
+                0
+            },
+            check: |ui: &MainWindow, _: &Rc<RefCell<App>>, _: i64| {
+                if ui.get_net_error() == "No valid URL entered" {
+                    Ok("message shown".into())
+                } else {
+                    Err(format!("message was {:?}", ui.get_net_error().to_string()))
+                }
+            },
+            wait_ms: 0,
+            quits: false,
+        },
+        UiCase {
+            name: "Network dialog: an address plays as a stream",
+            act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
+                ui.invoke_open_network("http://127.0.0.1:9/stream.m3u8".into());
+                0
+            },
+            check: |ui: &MainWindow, a: &Rc<RefCell<App>>, _: i64| {
+                let title = ui.get_now_title().to_string();
+                let streaming = a.borrow().streaming;
+                if ui.get_view() == 1 && title.contains("127.0.0.1") && streaming && ui.get_current() == -1 {
+                    Ok("player view, stream".into())
+                } else {
+                    Err(format!("view {}, title {title:?}, streaming {streaming}", ui.get_view()))
+                }
+            },
+            wait_ms: 300,
+            quits: false,
+        },
+        UiCase {
             name: "Title bar: close button quits",
             act: |ui: &MainWindow, _: &Rc<RefCell<App>>| {
                 click(ui, at::TITLE_CLOSE);
@@ -927,8 +997,8 @@ fn selftest_ui(file: Option<&str>) -> i32 {
     ui.set_volume(50.0);
     let rows = rows_for(&files);
     set_items(&ui, &rows);
-    set_library_meta(&ui, &["Library"], rows.len());
-    let app = new_app(config::load(), files, false);
+    set_library_meta(&ui, &["Videos"], rows.len());
+    let app = new_app(config::load(), files);
     wire(&ui, &app);
     let _tick = start_timer(&ui, &app);
     // The rail glyph size is logged now; the window size is read after the first layout pass.
@@ -1067,10 +1137,11 @@ struct App {
     queue: Vec<PathBuf>,
     qpos: usize,
     speed: usize,
-    demo: bool,
+    /// True while a network stream plays. The library queue is then not the playing source.
+    streaming: bool,
 }
 
-fn new_app(cfg: config::Config, queue: Vec<PathBuf>, demo: bool) -> Rc<RefCell<App>> {
+fn new_app(cfg: config::Config, queue: Vec<PathBuf>) -> Rc<RefCell<App>> {
     let speed = cfg.speed.min(SPEEDS.len() - 1);
     // Lengths found in earlier sessions are known from the start.
     DURATIONS.with(|d| d.borrow_mut().extend(cfg.durations.iter().map(|(k, v)| (PathBuf::from(k), *v))));
@@ -1081,7 +1152,7 @@ fn new_app(cfg: config::Config, queue: Vec<PathBuf>, demo: bool) -> Rc<RefCell<A
         queue,
         qpos: 0,
         speed,
-        demo,
+        streaming: false,
     }))
 }
 
@@ -1252,17 +1323,27 @@ fn fmt_time(ms: i64) -> String {
     format!("{h:02}:{m:02}:{sec:02}")
 }
 
-/// Card positions relative to the content area (1138 px wide, grid starts at 30,74).
+/// Card positions relative to the content area. Five columns of 210 px fit the 1076 px grid width.
 fn card_pos(i: usize) -> (f32, f32) {
     let col = (i % 5) as f32;
     let row = (i / 5) as f32;
-    (30.0 + col * 219.0, 74.0 + row * 162.0)
+    (24.0 + col * 210.0, 74.0 + row * 162.0)
+}
+
+/// Breadcrumb of the library: "Videos", then the last added folder when there is one.
+fn library_crumbs(last_folder: Option<&str>) -> Vec<String> {
+    let mut crumbs = vec!["Videos".to_string()];
+    if let Some(name) = last_folder.and_then(|f| Path::new(f).file_name()) {
+        crumbs.push(name.to_string_lossy().into_owned());
+    }
+    crumbs
 }
 
 /// One row for the library grid and side list: (file name, folder, badge text).
 type Row = (String, String, String);
 
-fn demo_rows() -> Vec<Row> {
+/// Sample rows for the player and settings screenshots only. The app never shows them.
+fn screenshot_rows() -> Vec<Row> {
     let names = [
         "Nebula_S01E01.mp4",
         "Nebula_S01E02.mp4",
@@ -1286,7 +1367,7 @@ fn demo_rows() -> Vec<Row> {
 
 /// Side list used by the player screenshot: the three current titles.
 fn player_rows() -> Vec<Row> {
-    demo_rows().into_iter().skip(6).collect()
+    screenshot_rows().into_iter().skip(6).collect()
 }
 
 fn rows_for(paths: &[PathBuf]) -> Vec<Row> {
@@ -1333,11 +1414,11 @@ fn open_paths(ui: &MainWindow, app: &Rc<RefCell<App>>, picked: Vec<PathBuf>) {
     }
     let rows = rows_for(&picked);
     set_items(ui, &rows);
-    set_library_meta(ui, &["Library"], rows.len());
+    set_library_meta(ui, &["Videos"], rows.len());
     {
         let mut st = app.borrow_mut();
         st.queue = picked;
-        st.demo = false;
+        st.streaming = false;
     }
     play_index(ui, app, 0);
 }
@@ -1346,15 +1427,43 @@ fn play_index(ui: &MainWindow, app: &Rc<RefCell<App>>, idx: usize) {
     play_at(ui, app, idx, None);
 }
 
+/// Where libVLC reads from: a file on disk, or a network address from the dialog.
+enum Source<'a> {
+    File(&'a Path),
+    Url(&'a str),
+}
+
 /// Plays queue item `idx`. With `resume`, the file opens paused at that position and the
 /// window stays on the library, so the start-up resume does not jump into the player.
 fn play_at(ui: &MainWindow, app: &Rc<RefCell<App>>, idx: usize, resume: Option<i64>) {
-    let mut a = app.borrow_mut();
-    let Some(path) = a.queue.get(idx).cloned() else {
+    let path = app.borrow().queue.get(idx).cloned();
+    let Some(path) = path else {
         return;
     };
-    a.qpos = idx;
+    app.borrow_mut().qpos = idx;
     diag::stage(&format!("opening item {idx}"));
+    // A failure is already shown in the status line.
+    let _ = play_source(ui, app, Source::File(path.as_path()), resume, Some(idx));
+}
+
+/// Plays the first valid address of the Network stream dialog text. Returns the message to show otherwise.
+fn open_network(ui: &MainWindow, app: &Rc<RefCell<App>>, text: &str) -> Result<(), String> {
+    let Some(url) = text.split_whitespace().find(|u| is_network_url(u)) else {
+        return Err("No valid URL entered".into());
+    };
+    play_source(ui, app, Source::Url(url), None, None)
+}
+
+/// The same schemes the original app accepts.
+fn is_network_url(u: &str) -> bool {
+    let l = u.to_ascii_lowercase();
+    ["http://", "https://", "rtsp://", "rtmp://", "mms://"].iter().any(|p| l.starts_with(p))
+}
+
+/// Opens a file or a network address in libVLC. On success the player view shows (unless this is
+/// a resume). On failure the message goes to the status line and comes back as Err.
+fn play_source(ui: &MainWindow, app: &Rc<RefCell<App>>, src: Source, resume: Option<i64>, idx: Option<usize>) -> Result<(), String> {
+    let mut a = app.borrow_mut();
     if a.inst.is_none() {
         let aout = if CHECK.load(Ordering::SeqCst) { "--aout=dummy" } else { "--aout=any" };
         match vlc::Instance::new(&["--intf=dummy", "--no-video-title-show", "--no-osd", "--vout=vmem", aout]) {
@@ -1362,14 +1471,14 @@ fn play_at(ui: &MainWindow, app: &Rc<RefCell<App>>, idx: usize, resume: Option<i
             Err(e) => {
                 diag::log(&format!("libVLC instance failed: {e}"));
                 ui.set_status(SharedString::from(e.as_str()));
-                return;
+                return Err(e);
             }
         }
     }
     let volume = a.cfg.volume;
     let rate = SPEEDS[a.speed];
     let Some(inst) = a.inst.take() else {
-        return;
+        return Err("The player is not ready.".into());
     };
     if a.player.is_none() {
         match vlc::Player::new(&inst, volume) {
@@ -1377,34 +1486,50 @@ fn play_at(ui: &MainWindow, app: &Rc<RefCell<App>>, idx: usize, resume: Option<i
             Err(e) => {
                 ui.set_status(SharedString::from(e.as_str()));
                 a.inst = Some(inst);
-                return;
+                return Err(e);
             }
         }
     }
-    let result = a.player.as_mut().map(|p| match resume {
-        Some(ms) => p.open_paused_at(&inst, &path, ms),
-        None => p.open(&inst, &path),
-    });
+    let is_url = matches!(src, Source::Url(_));
+    let (title, opened) = match src {
+        Source::File(path) => {
+            let r = match (a.player.as_mut(), resume) {
+                (Some(p), Some(ms)) => p.open_paused_at(&inst, path, ms),
+                (Some(p), None) => p.open(&inst, path),
+                (None, _) => Err("The player is not ready.".to_string()),
+            };
+            (library::title_of(path), r)
+        }
+        Source::Url(url) => {
+            let r = match a.player.as_mut() {
+                Some(p) => p.open_url(&inst, url),
+                None => Err("The player is not ready.".to_string()),
+            };
+            (url.to_string(), r)
+        }
+    };
     let eq = a.cfg.eq.clone();
     if let Some(p) = a.player.as_ref() {
         p.set_rate(rate);
         p.set_equalizer(&eq);
     }
     a.inst = Some(inst);
-    match result {
-        Some(Ok(())) => {
-            ui.set_now_title(SharedString::from(library::title_of(&path).as_str()));
-            ui.set_current(idx as i32);
+    match opened {
+        Ok(()) => {
+            a.streaming = is_url;
+            ui.set_now_title(SharedString::from(title.as_str()));
+            ui.set_current(idx.map_or(-1, |i| i as i32));
             if resume.is_none() {
                 ui.set_view(1);
             }
             ui.set_status(SharedString::default());
+            Ok(())
         }
-        Some(Err(e)) => {
+        Err(e) => {
             diag::log(&format!("open failed: {e}"));
             ui.set_status(SharedString::from(e.as_str()));
+            Err(e)
         }
-        None => {}
     }
 }
 
@@ -1436,7 +1561,7 @@ fn tick(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     }
     if ended {
         let next = app.borrow().qpos + 1;
-        if next < app.borrow().queue.len() {
+        if !app.borrow().streaming && next < app.borrow().queue.len() {
             play_index(ui, app, next);
         }
     }
@@ -1512,7 +1637,7 @@ fn save(app: &Rc<RefCell<App>>) {
     let a = app.borrow();
     let mut cfg = a.cfg.clone();
     // The file being played and its position, so the next start can pick them up.
-    if let (Some(p), false) = (a.player.as_ref(), a.demo) {
+    if let (Some(p), false) = (a.player.as_ref(), a.streaming) {
         if let Some(file) = a.queue.get(a.qpos) {
             cfg.last_file = Some(file.display().to_string());
             // A resume still moving to its saved place keeps that place, not the start.
@@ -1529,10 +1654,6 @@ fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     let a = app.clone();
     ui.on_open_item(move |i| {
         if let Some(ui) = weak.upgrade() {
-            if a.borrow().demo {
-                ui.set_status(SharedString::from("Demo items have no file to play"));
-                return;
-            }
             play_index(&ui, &a, i as usize);
         }
     });
@@ -1682,7 +1803,23 @@ fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
             app.cfg.library_folders.clone()
         };
         save(&a);
-        start_scan(&ui, &a, folders, vec!["Library".into(), "Folders".into()]);
+        let crumbs = library_crumbs(folders.last().map(String::as_str));
+        start_scan(&ui, &a, folders, crumbs);
+    });
+
+    // Network stream dialog: Open plays the address; an error stays in the dialog.
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_open_network(move |text| {
+        if let Some(ui) = weak.upgrade() {
+            match open_network(&ui, &a, text.as_str()) {
+                Ok(()) => {
+                    ui.set_net_error(SharedString::default());
+                    ui.set_overlay(0);
+                }
+                Err(e) => ui.set_net_error(SharedString::from(e.as_str())),
+            }
+        }
     });
 
     // Dark and Light in Settings: remember the choice for the next start.
@@ -1762,8 +1899,9 @@ fn screenshot(out: &str, screen: &str) -> Result<(), Box<dyn std::error::Error>>
         ui.set_time_text(SharedString::from("00:00:03"));
         ui.set_len_text(SharedString::from("00:00:12"));
     } else {
-        set_items(&ui, &demo_rows());
-        set_library_meta(&ui, &["Library", "Series"], 9);
+        // The real start page: no items and the Videos breadcrumb, as on a first start.
+        set_items(&ui, &[]);
+        set_library_meta(&ui, &["Videos"], 0);
     }
     match screen {
         "library" => {}
@@ -1928,21 +2066,12 @@ fn resume_target(cfg: &config::Config, exists: impl Fn(&Path) -> bool) -> Option
 }
 
 fn gui(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
-    let demo = args.iter().any(|a| a == "--demo");
     let files: Vec<PathBuf> = args[1..].iter().filter(|a| !a.starts_with("--")).map(PathBuf::from).collect();
     let cfg = config::load();
-    let crumb_label = if demo {
-        "Series".to_string()
-    } else {
-        cfg.library_folders
-            .last()
-            .and_then(|f| Path::new(f).file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Library".to_string())
-    };
+    let crumbs = library_crumbs(cfg.library_folders.last().map(String::as_str));
     // A file given on the command line (Open with, double-click) goes straight to the player,
     // so the first-run onboarding does not cover it.
-    let overlay = if files.is_empty() && cfg.dark && cfg.library_folders.is_empty() && !demo { 1 } else { 0 };
+    let overlay = if files.is_empty() && cfg.dark && cfg.library_folders.is_empty() { 1 } else { 0 };
     let light = !cfg.dark;
     let volume = cfg.volume as f32;
 
@@ -1953,9 +2082,9 @@ fn gui(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     ui.set_volume(volume);
 
     let folders = cfg.library_folders.clone();
-    let resume = if files.is_empty() && !demo { resume_target(&cfg, |p| p.is_file()) } else { None };
+    let resume = if files.is_empty() { resume_target(&cfg, |p| p.is_file()) } else { None };
     show_eq(&ui, &cfg.eq);
-    let app = new_app(cfg, Vec::new(), demo);
+    let app = new_app(cfg, Vec::new());
     wire(&ui, &app);
 
     // The window is shown first. The library scan and the first file start one tick later,
@@ -1968,13 +2097,7 @@ fn gui(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             return;
         };
         diag::stage("window shown, loading library");
-        if demo {
-            let rows = demo_rows();
-            set_items(&ui, &rows);
-            set_library_meta(&ui, &["Library", crumb_label.as_str()], rows.len());
-        } else {
-            start_scan(&ui, &a, folders.clone(), vec!["Library".into(), crumb_label.clone()]);
-        }
+        start_scan(&ui, &a, folders.clone(), crumbs.clone());
         if !files.is_empty() {
             a.borrow_mut().queue = files.clone();
             play_index(&ui, &a, 0);
