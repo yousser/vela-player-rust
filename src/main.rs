@@ -173,7 +173,7 @@ mod at {
     pub const TITLE_MAX: (f32, f32) = (1330.0, 18.0);
     pub const TITLE_FULL: (f32, f32) = (1374.0, 18.0);
     pub const TITLE_CLOSE: (f32, f32) = (1418.0, 18.0);
-    pub const SET_GENERAL: (f32, f32) = (332.0, 108.0);
+    pub const SET_GENERAL: (f32, f32) = (332.0, 178.0);
     pub const SET_CLOSE: (f32, f32) = (1142.0, 107.0);
     pub const SET_LIGHT: (f32, f32) = (644.0, 197.0);
     pub const SET_DARK: (f32, f32) = (534.0, 197.0);
