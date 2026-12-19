@@ -432,12 +432,16 @@ impl Player {
 
     pub fn set_volume(&self, vol: i32) {
         let vol = vol.clamp(0, 200);
-        self.send(move |mp| unsafe { (api().libvlc_audio_set_volume)(mp, vol) });
+        self.send(move |mp| unsafe {
+            (api().libvlc_audio_set_volume)(mp, vol);
+        });
     }
 
     pub fn set_mute(&self, mute: bool) {
         let mute = mute as c_int;
-        self.send(move |mp| unsafe { (api().libvlc_audio_set_mute)(mp, mute) });
+        self.send(move |mp| unsafe {
+            (api().libvlc_audio_set_mute)(mp, mute);
+        });
     }
 
     pub fn set_rate(&self, rate: f32) {

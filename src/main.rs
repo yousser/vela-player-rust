@@ -42,7 +42,7 @@ fn selftest(file: Option<&str>) -> i32 {
     let Some(file) = file else {
         return 0;
     };
-    let mut player = match vlc::Player::new(&inst, 50) {
+    let player = match vlc::Player::new(&inst, 50) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("selftest: {e}");
