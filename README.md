@@ -20,10 +20,10 @@ Vela Player author (Stan Otermans) or Juxtopposed. "VLC" is a trademark of Video
 - If something goes wrong, the program writes `vela-player.log` next to `vela-player.exe`
   (or in `%LOCALAPPDATA%\VelaPlayer` when that folder is read-only) and shows a message box.
 
-## Status (v0.3.0, early)
+## Status (v0.3.3, early)
 
 Built and self-tested only on a GitHub Actions Windows runner, not on a real Windows PC.
-v0.2.0 and v0.2.1 are superseded by v0.3.0.
+v0.2.0 and v0.2.1 are superseded by v0.3.3. v0.3.2 never shipped.
 
 What works on the CI runner:
 
